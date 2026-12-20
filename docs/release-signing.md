@@ -1,38 +1,55 @@
-# 发布签名与产物验证
+# 发布签名与产物校验
 
-## 官方发布证书
+[pixelbrook-lab/HyperEars](https://github.com/pixelbrook-lab/HyperEars/releases/latest) 从 `v4.1.0-custom.5` 开始使用独立的公开版证书。
+应用包名为 `dev.hyperears`，签名主体为 `CN=HyperEars Public Release, O=pixelbrook-lab`。
 
-从首个公开版本 `v0.10.2` 开始，GitHub Release APK 使用固定的 HyperEars Release 证书：
+本分支公开版证书的 SHA-256 指纹如下。
 
 ```text
-Subject: CN=HyperEars Release, OU=Open Source, O=silverpoetry, C=CN
-SHA-256: 3C:ED:7C:0E:E4:D3:0F:2B:12:5C:06:CE:51:C2:75:B7:96:39:B4:AB:99:5C:4F:0F:E3:B1:68:84:7C:35:0A:AD
+1cd14de0be0345df8d54b0c1bda3562c4328cbd7b229729ead524714be921ea4
 ```
 
-安装后可以用 Android SDK `apksigner` 检查下载文件：
+## 校验下载
+
+请下载同一条 Release 中的 APK 和同名 `.sha256` 文件。使用 Android SDK Build Tools 校验签名，使用 PowerShell 比对文件摘要。
 
 ```powershell
-apksigner verify --verbose --print-certs .\HyperEars-vX.Y.Z.apk
+$apk = '.\HyperEars-v4.1.0-custom.5.apk'
+apksigner verify --verbose --print-certs $apk
+Get-FileHash -Algorithm SHA256 -LiteralPath $apk
+Get-Content -LiteralPath "$apk.sha256"
 ```
 
-输出的 `Signer #1 certificate SHA-256 digest` 必须等于：
+`Signer #1 certificate SHA-256 digest` 应与本页指纹一致。文件摘要随版本变化，应与下载的 `.sha256` 一致。
+两个摘要对应的对象不同。文件、证书或包名有一项不符时停止安装。
 
-```text
-3ced7c0ee4d30f2b125c06ce51c275b79639b4ab995c4f0fe3b168847c350aad
+## Windows 安装脚本
+
+在源码根目录运行 [install-release.ps1](../tools/install-release.ps1)。需要 JDK 17、Android SDK Build Tools 和新版本的 Platform Tools。
+设置 `ANDROID_HOME` 或通过 `-BuildTools` 指定含有 `apksigner.bat` 和 `aapt2.exe` 的目录。
+命令中的 APK 路径按实际位置调整。
+
+```powershell
+$apk = '.\HyperEars-v4.1.0-custom.5.apk'
+.\tools\install-release.ps1 -ApkPath $apk -VerifyOnly
+adb devices
+.\tools\install-release.ps1 -ApkPath $apk -Serial '目标设备序列号'
 ```
 
-同时使用 Release 附带的 `.sha256` 文件验证 APK 内容完整性。证书摘要确认发布身份，文件
-摘要确认下载内容；两者作用不同。
+`-VerifyOnly` 全程离线。安装时必须指定设备，必要时用 `-AdbPath` 指定 adb。
+脚本执行 `install -r --no-incremental` 后核对版本号。签名冲突时直接停止。
+脚本不会自动卸载、改写偏好、切换蓝牙、授予权限或重启手机。
 
-## 签名密钥管理
+上游 [silverpoetry/HyperEars](https://github.com/silverpoetry/HyperEars) 及早期本地签名包与本分支不通签。
+换签请先阅读[迁移说明](installation.md#5-从开发测试包迁移)。
 
-私钥不进入 Git 仓库。标签发布工作流从 GitHub Actions Secrets 恢复 keystore，完成
-Release 构建后用 Android `apksigner` 验证，再发布 APK 和 SHA-256。没有签名环境变量
-的普通本地/CI 构建只能得到未签名 APK，不能伪装成官方 Release。
+## 自行构建
 
-维护者也可以手动运行 `Signed build` 工作流。该流程使用相同证书完成测试、Lint、Release
-编译、签名验证和 SHA-256 生成，但只把带提交短哈希的 APK 上传到有保存期限的 Actions
-Artifact；它不创建版本标签，也不发布 GitHub Release。
+默认构建生成未签名 Release APK。使用自己的证书时，在本机为构建进程配置以下四个环境变量。
 
-早期本地测试包使用开发证书，与上述公开证书不兼容；迁移方法见
-[安装指南](installation.md#5-从开发测试包迁移)。
+- `HYPEREARS_KEYSTORE_PATH` 指向密钥库文件。
+- `HYPEREARS_KEYSTORE_PASSWORD` 用于打开密钥库。
+- `HYPEREARS_KEY_ALIAS` 指定签名条目。
+- `HYPEREARS_KEY_PASSWORD` 用于访问对应私钥。
+
+本分支在本机签名，已停用上游两个依赖签名密钥的工作流。私钥和口令不进入仓库或发布附件。自签版本后续升级须沿用自己的签名。Windows 安装脚本只接受本分支公开版证书。

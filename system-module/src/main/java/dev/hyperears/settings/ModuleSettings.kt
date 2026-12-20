@@ -42,6 +42,8 @@ data class ModuleSettings(
     val forcedAdapterIds: Map<String, String> = emptyMap(),
     val headsetConnectionPresentation: HeadsetConnectionPresentation = HeadsetConnectionPresentation.SMART,
     val headsetDetailNotification: Boolean = false,
+    val externalControllerBridge: Boolean = false,
+    val bleLidOpenPopup: Boolean = true,
     val batteryPresentation: BatteryPresentationSettings = BatteryPresentationSettings(),
 )
 
@@ -87,6 +89,8 @@ object ModuleSettingsStore {
     private const val FORCED_ADAPTER_IDS = "forced_adapter_ids"
     private const val HEADSET_CONNECTION_PRESENTATION = "headset_connection_presentation"
     private const val HEADSET_DETAIL_NOTIFICATION = "headset_detail_notification"
+    private const val EXTERNAL_CONTROLLER_BRIDGE = "external_controller_bridge"
+    private const val BLE_LID_OPEN_POPUP = "ble_lid_open_popup"
     private const val RETAIN_CASE_BATTERY = "retain_case_battery"
     private const val HEADSET_LOW_BATTERY = "headset_low_battery"
     private const val CASE_LOW_BATTERY = "case_low_battery"
@@ -102,6 +106,8 @@ object ModuleSettingsStore {
             preferences.getString(HEADSET_CONNECTION_PRESENTATION, null),
         ),
         headsetDetailNotification = preferences.getBoolean(HEADSET_DETAIL_NOTIFICATION, false),
+        externalControllerBridge = preferences.getBoolean(EXTERNAL_CONTROLLER_BRIDGE, false),
+        bleLidOpenPopup = preferences.getBoolean(BLE_LID_OPEN_POPUP, true),
         batteryPresentation = BatteryPresentationSettings(
             retainCase = preferences.getBoolean(RETAIN_CASE_BATTERY, false),
             headsetLow = BatteryReminderThreshold.fromStoredValue(preferences.getInt(HEADSET_LOW_BATTERY, 0)),
@@ -130,6 +136,8 @@ object ModuleSettingsStore {
             .putBoolean(DIAGNOSTIC_LOGGING, settings.diagnosticLogging)
             .putString(HEADSET_CONNECTION_PRESENTATION, settings.headsetConnectionPresentation.name)
             .putBoolean(HEADSET_DETAIL_NOTIFICATION, settings.headsetDetailNotification)
+            .putBoolean(EXTERNAL_CONTROLLER_BRIDGE, settings.externalControllerBridge)
+            .putBoolean(BLE_LID_OPEN_POPUP, settings.bleLidOpenPopup)
             .putBoolean(RETAIN_CASE_BATTERY, settings.batteryPresentation.retainCase)
             .putInt(HEADSET_LOW_BATTERY, settings.batteryPresentation.headsetLow.percent ?: 0)
             .putInt(CASE_LOW_BATTERY, settings.batteryPresentation.caseLow.percent ?: 0)
@@ -202,6 +210,8 @@ object ModuleSettingsStore {
         FORCED_ADAPTER_IDS,
         HEADSET_CONNECTION_PRESENTATION,
         HEADSET_DETAIL_NOTIFICATION,
+        EXTERNAL_CONTROLLER_BRIDGE,
+        BLE_LID_OPEN_POPUP,
         RETAIN_CASE_BATTERY,
         HEADSET_LOW_BATTERY,
         CASE_LOW_BATTERY,

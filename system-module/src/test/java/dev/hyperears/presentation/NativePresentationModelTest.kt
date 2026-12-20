@@ -184,4 +184,42 @@ class NativePresentationModelTest {
             assertNull(resolveNativePresentationTarget(HeadsetConnectionPresentation.OFF, scene))
         }
     }
+
+    @Test
+    fun onlyConfirmedWindowsConsumeARealConnectionAndFailedLaunchCanRetryOnce() {
+        val connection = HeadsetConnection("acl", 100)
+        val metadata = NativePresentationMetadata(connection, NativeAdmission.HYPEREARS)
+        val early = PopupLaunch("pending", "device", preConnect = true, mayRetry = true)
+        assertFalse(early.shouldRetry(metadata))
+        early.track(connection)
+        assertTrue(early.shouldRetry(metadata))
+        assertFalse(early.shouldRetry(metadata.copy(replay = true)))
+        assertFalse(early.shouldRetry(metadata.copy(admission = NativeAdmission.SYSTEM)))
+        assertFalse(early.shouldRetry(metadata.copy(connection = connection.copy(id = "later"))))
+        val retry = PopupLaunch("retry", "device", preConnect = false, mayRetry = false)
+        retry.track(connection)
+        assertFalse(retry.shouldRetry(metadata))
+        assertEquals(connection, early.confirm())
+        assertNull(early.confirm())
+        assertFalse(early.shouldRetry(metadata))
+    }
+
+    @Test
+    fun unrelatedNearbyDialogsAreNeverOurLock() {
+        assertFalse(isFastConnectDialog(null))
+        assertFalse(isFastConnectDialog("AnotherDeviceDialog"))
+        assertTrue(isFastConnectDialog("MiuiFastConnectActivity_Plugin"))
+    }
+
+    @Test
+    fun startupEchoCannotCancelARealConnectionWaitingForWindowReceipt() {
+        val live = NativePresentationMetadata(HeadsetConnection("audio", 500), NativeAdmission.HYPEREARS)
+        val echo = live.copy(replay = true)
+        assertTrue(echo.isReplayOfLive(live, sameSession = true))
+        assertFalse(echo.isReplayOfLive(live, sameSession = false))
+        assertFalse(echo.isReplayOfLive(null, sameSession = true))
+        assertFalse(echo.isReplayOfLive(echo, sameSession = true))
+        assertFalse(echo.isReplayOfLive(live.copy(admission = NativeAdmission.SYSTEM), sameSession = true))
+        assertFalse(echo.isReplayOfLive(live.copy(connection = HeadsetConnection("next", 700)), true))
+    }
 }

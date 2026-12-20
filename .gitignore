@@ -15,3 +15,11 @@ signing.properties
 *.apk
 *.apk.idsig
 *.sha256
+*.p12
+*.pfx
+*.dpapi
+*.pem
+*.key
+.env
+keystore/
+backups/

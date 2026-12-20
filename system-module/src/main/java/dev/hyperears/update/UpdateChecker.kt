@@ -153,7 +153,7 @@ class GitHubReleaseChecker(
 
     private companion object {
         const val LATEST_RELEASE_URL =
-            "https://github.com/silverpoetry/HyperEars/releases/latest"
+            "https://github.com/pixelbrook-lab/HyperEars/releases/latest"
         const val NETWORK_TIMEOUT_MILLIS = 10_000
         val REDIRECT_STATUS_CODES = setOf(
             HttpURLConnection.HTTP_MOVED_PERM,
@@ -166,14 +166,15 @@ class GitHubReleaseChecker(
 }
 
 internal object GitHubReleaseUrl {
-    private const val RELEASE_PATH_PREFIX = "/silverpoetry/HyperEars/releases/tag/"
+    private const val RELEASE_PATH_PREFIX = "/pixelbrook-lab/HyperEars/releases/tag/"
 
     fun parse(value: String): ReleaseInfo? = runCatching {
         val uri = URI(value)
         if (uri.scheme != "https" || !uri.host.equals("github.com", ignoreCase = true)) {
             return null
         }
-        val version = uri.path
+        if (uri.userInfo != null || uri.port != -1 || uri.fragment != null || uri.query != null) return null
+        val version = uri.rawPath
             .takeIf { it.startsWith(RELEASE_PATH_PREFIX) }
             ?.removePrefix(RELEASE_PATH_PREFIX)
             ?.takeIf { '/' !in it }

@@ -1,5 +1,6 @@
 package dev.hyperears.presentation
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothDevice
 import android.content.ComponentName
@@ -14,6 +15,7 @@ import android.os.IBinder
 import android.os.IInterface
 import android.os.Looper
 import android.os.RemoteException
+import android.provider.Settings
 import android.view.View
 import dev.hyperears.bridge.ModuleContract
 import dev.hyperears.bridge.NativePresentationContract
@@ -22,6 +24,7 @@ import dev.hyperears.hook.ModuleLog
 import dev.hyperears.hook.maskBluetoothAddress
 import dev.hyperears.integration.HeadsetArtwork
 import dev.hyperears.integration.EarbudState
+import dev.hyperears.integration.NoiseMode
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.IdentityHashMap
@@ -33,10 +36,21 @@ internal abstract class NativeWindowBridge(
     private val onOpened: (String, IBinder) -> Unit,
     private val onClosed: (String) -> Unit,
     private val openSettings: (Context, EarbudState) -> Boolean,
+    onSelectNoiseMode: (String, NoiseMode, String?) -> Unit = { _, _, _ -> },
 ) : HookContext() {
     protected val handler = Handler(Looper.getMainLooper())
     private val controllers = IdentityHashMap<Any, Binding>()
     private val activities = IdentityHashMap<Any, Binding>()
+    protected val noiseControlBar = PopupNoiseControlBar { root, address, mode ->
+        val live = controllers.values.firstOrNull {
+            it.active && !it.closing && !it.activity.isFinishing &&
+                it.state.address.equals(address, ignoreCase = true) &&
+                runCatching { NativeMembers.get(it.controller, "mView") === root }.getOrDefault(false)
+        }
+        if (live != null && live.request.producer.isBinderAlive) {
+            onSelectNoiseMode(address, mode, live.request.session.takeUnless { live.request.preConnect })
+        }
+    }
     private val creating = ThreadLocal<Binding?>()
     private val consumedTickets = mutableSetOf<String>()
     private val artwork = NativeArtworkLoader(context)
@@ -55,6 +69,7 @@ internal abstract class NativeWindowBridge(
         val state: EarbudState get() = request.state
         var active = true
         var closing = false
+        var closedNotified = false
         var bound = false
         var callback: Any? = null
         var navigation: ContentNavigation? = null
@@ -120,21 +135,26 @@ internal abstract class NativeWindowBridge(
                 return@intercept null
             }
             val request = authorizedRequest(activity)
+            if (consumedTickets.size > 128) consumedTickets.clear()
             if (request == null || request.kind != symbols.kind || !consumedTickets.add(request.id)) {
                 ModuleLog.warn(TAG, "rejected invalid native window authorization")
                 activity.finish()
                 return@intercept null
             }
             val device = activity.intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            val physicallyConnected = device != null &&
+                BluetoothDevice::class.java.getMethod("isConnected").invoke(device) == true
             if (device == null || device.address != request.state.address ||
-                BluetoothDevice::class.java.getMethod("isConnected").invoke(device) != true) {
+                (!request.preConnect && !physicallyConnected)) {
                 activity.finish()
                 return@intercept null
             }
             val binding = Binding(request, controller, activity,
                 NativeMembers.get(controller, "mFastConnectServiceConnection") as ServiceConnection)
             binding.binder = localService(binding)
-            binding.death = IBinder.DeathRecipient { handler.post { close(binding, "producer died") } }
+            binding.death = IBinder.DeathRecipient { handler.post {
+                if (binding.request.producer === request.producer) close(binding, "producer died")
+            } }
             // Keep the display binding through every failure path, so destroy can never fall
             // through to an OEM protocol lifecycle after a partially initialized module window.
             controllers[controller] = binding
@@ -152,6 +172,13 @@ internal abstract class NativeWindowBridge(
                     check(!activity.isFinishing) { "Native window rejected its display parameters" }
                     afterCreate(binding)
                     check(binding.active && !binding.closing && !activity.isFinishing) { "Native display closed during initialization" }
+                    if (binding.request.preConnect) {
+                        handler.postDelayed({
+                            if (binding.active && !binding.closing && binding.request.preConnect) {
+                                close(binding, "pre-connect handoff timeout")
+                            }
+                        }, PRE_CONNECT_WINDOW_TIMEOUT_MS)
+                    }
                     onOpened(request.id, binding.binder)
                     ModuleLog.debug(TAG, "created address=${maskBluetoothAddress(request.state.address)} " +
                         "revision=${request.state.revision} single=${projection(binding).singleBattery}")
@@ -213,8 +240,59 @@ internal abstract class NativeWindowBridge(
         }
         installModelHooks()
         installContentNavigation(symbols.contentReady)
+        installWarmUiProcessHooks()
         enabled = true
         ModuleLog.debug(TAG, "native window semantic hooks ready")
+    }
+
+    /**
+     * Prevents stock `MiuiFastConnectActivity.onDestroy()` from executing `System.exit(0)` after
+     * closing our display window, avoiding a new UI process and plugin load on the next request,
+     * and releases global dialog locks immediately in `onStop()` when finishing instead of waiting
+     * seconds for AMS idle `onDestroy()` scheduling.
+     */
+    @SuppressLint("PrivateApi")
+    private fun installWarmUiProcessHooks() {
+        val activityType = runCatching {
+            Class.forName(NativeWindowRequest.ACTIVITY, false, appClassLoader)
+        }.getOrNull() ?: return
+        runCatching {
+            hookAfter(NativeMembers.method(activityType, "onStop")) {
+                val activity = instance as? Activity ?: return@hookAfter
+                if (!activity.isFinishing) return@hookAfter
+                val binding = activities[activity] ?: return@hookAfter
+                if (!binding.active || binding.closedNotified) return@hookAfter
+                clearNativeDialogSettingsLock(binding)
+                notifyClosedOnce(binding)
+            }
+        }.onFailure { ModuleLog.debug(TAG, "optional activity onStop fast-unlock hook unavailable") }
+
+        runCatching {
+            hookBefore(NativeMembers.method(activityType, "onDestroy")) {
+                val activity = instance as? Activity ?: return@hookBefore
+                val binding = activities[activity] ?: return@hookBefore
+                if (!binding.closedNotified) clearNativeDialogSettingsLock(binding)
+                runCatching { NativeMembers.set(activity, "mBaseRunning", true) }
+            }
+        }.onFailure { ModuleLog.debug(TAG, "optional activity warm-process onDestroy hook unavailable") }
+    }
+
+    private fun notifyClosedOnce(binding: Binding) {
+        if (binding.closedNotified) return
+        binding.closedNotified = true
+        onClosed(binding.request.id)
+    }
+
+    private fun clearNativeDialogSettingsLock(binding: Binding) {
+        if (activities.values.any { it !== binding && it.active && !it.closedNotified }) return
+        runCatching {
+            val resolver = binding.activity.contentResolver
+            val owner = Settings.Global.getString(resolver, "miui_nearby_show_dialog")
+            if (isFastConnectDialog(owner)) {
+                Settings.Global.putLong(resolver, "fast_connect_show_dialog", 0L)
+                Settings.Global.putString(resolver, "miui_nearby_show_dialog", "")
+            }
+        }
     }
 
     private fun installContentNavigation(createDialog: Method) {
@@ -254,7 +332,7 @@ internal abstract class NativeWindowBridge(
                 val root = args[0] as? View ?: return@runCatching
                 if (root !== NativeMembers.get(binding.controller, "mView")) return@runCatching
                 val p = projection(binding)
-                if (layout.apply(root, p)) {
+                if (layout.apply(root, p, binding.state, noiseControlBar)) {
                     ModuleLog.debug(TAG) {
                         "battery layout updated in place single=${p.singleBattery} " +
                             "case=${p.showCaseInPopup} revision=${binding.state.revision}"
@@ -267,13 +345,32 @@ internal abstract class NativeWindowBridge(
         }
     }
 
-    fun update(state: EarbudState, session: String, metadata: NativePresentationMetadata, producer: IBinder) {
-        controllers.values.toList().filter { it.state.address == state.address }.forEach { binding ->
+    fun update(
+        state: EarbudState,
+        session: String,
+        metadata: NativePresentationMetadata,
+        producer: IBinder,
+        keepPreConnect: Boolean = false,
+    ) {
+        controllers.values.toList().filter { it.state.address.equals(state.address, ignoreCase = true) }.forEach { binding ->
             if (!binding.active || binding.closing || binding.activity.isFinishing) return@forEach
-            val updated = binding.request.updated(state, session, metadata, producer)
+            val wasPreConnect = binding.request.preConnect
+            val previousProducer = binding.request.producer
+            val updated = binding.request.updated(state, session, metadata, producer, keepPreConnect)
             if (updated == null) {
                 close(binding, "session ended or ownership changed")
-            } else if (state.revision > binding.state.revision) {
+            } else if (updated != binding.request) {
+                if (updated.producer !== previousProducer) {
+                    val newDeath = IBinder.DeathRecipient { handler.post {
+                        if (binding.request.producer === updated.producer) close(binding, "producer died")
+                    } }
+                    if (runCatching { updated.producer.linkToDeath(newDeath, 0) }.isFailure) {
+                        close(binding, "promoted producer died")
+                        return@forEach
+                    }
+                    runCatching { previousProducer.unlinkToDeath(binding.death, 0) }
+                    binding.death = newDeath
+                }
                 val previous = projection(binding)
                 binding.request = updated
                 val p = projection(binding)
@@ -281,9 +378,18 @@ internal abstract class NativeWindowBridge(
                 synchronizeModel(binding)
                 if (previous.artwork != p.artwork || previous.form != p.form) updateArtwork(binding)
                 runCatching { publishBattery(binding) }.onFailure { close(binding, "native update failed") }
-                ModuleLog.debug(TAG, "updated address=${maskBluetoothAddress(p.address)} revision=${state.revision}")
+                runCatching {
+                    noiseControlBar.refreshIfAttached(NativeMembers.get(binding.controller, "mView") as? View, binding.state)
+                }
+                ModuleLog.debug(TAG, "updated address=${maskBluetoothAddress(p.address)} " +
+                    "revision=${state.revision} promoted=${wasPreConnect && !updated.preConnect}")
             }
         }
+    }
+
+    fun closeForAddress(address: String, reason: String) {
+        controllers.values.toList().filter { it.state.address.equals(address, ignoreCase = true) }
+            .forEach { close(it, reason) }
     }
 
     fun closeAll(reason: String) = controllers.values.toList().forEach { close(it, reason) }
@@ -384,13 +490,15 @@ internal abstract class NativeWindowBridge(
         controllers.remove(binding.controller)
         activities.remove(binding.activity)
         runCatching { onReleased(binding) }.onFailure { ModuleLog.warn(TAG, "native display cleanup failed", it) }
+        runCatching { noiseControlBar.release(NativeMembers.get(binding.controller, "mView") as? View) }
         runCatching { binding.request.producer.unlinkToDeath(binding.death, 0) }
-        onClosed(binding.request.id)
+        notifyClosedOnce(binding)
         ModuleLog.debug(TAG, "released address=${maskBluetoothAddress(binding.state.address)}")
     }
 
     companion object {
         const val PREFIX = "com.android.bluetooth.ble.app.fastconnect"
         private const val TAG = "NativeWindow"
+        private const val PRE_CONNECT_WINDOW_TIMEOUT_MS = 6_500L
     }
 }

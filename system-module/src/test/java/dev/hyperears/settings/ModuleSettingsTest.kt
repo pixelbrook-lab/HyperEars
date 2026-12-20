@@ -20,6 +20,8 @@ class ModuleSettingsTest {
     fun connectionPresentationDefaultsToSmartAndPreservesExistingSelections() {
         assertEquals(HeadsetConnectionPresentation.SMART, ModuleSettings().headsetConnectionPresentation)
         assertFalse(ModuleSettings().headsetDetailNotification)
+        assertFalse(ModuleSettings().externalControllerBridge)
+        assertTrue(ModuleSettings().bleLidOpenPopup)
         assertEquals(HeadsetConnectionPresentation.SMART, HeadsetConnectionPresentation.fromStoredValue(null))
         assertEquals(HeadsetConnectionPresentation.SMART, HeadsetConnectionPresentation.fromStoredValue("unknown"))
         for (stored in listOf("OFF", "SYSTEM_HINT", "BATTERY_POPUP", "SMART")) {

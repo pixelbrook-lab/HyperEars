@@ -19,18 +19,33 @@ internal data class NativeWindowRequest(
     val metadata: NativePresentationMetadata,
     val producer: IBinder,
     val kind: NativeWindowKind = NativeWindowKind.AIRPODS,
+    val preConnect: Boolean = false,
 ) {
     fun forBinding(
         latest: NativeWindowRequest?,
         currentProducer: IBinder?,
     ): NativeWindowRequest? {
-        if (!state.sessionActive || metadata.admission != NativeAdmission.HYPEREARS ||
-            (currentProducer != null && currentProducer != producer)
-        ) {
+        if (!state.sessionActive || metadata.admission != NativeAdmission.HYPEREARS) {
+            return null
+        }
+        if (!preConnect && currentProducer != null && currentProducer != producer) {
             return null
         }
         if (latest == null) return this
-        if (latest.producer != producer || latest.state.address != state.address || latest.kind != kind) return null
+        if (latest.state.address != state.address || latest.kind != kind) return null
+        if (latest.metadata.admission == NativeAdmission.SYSTEM) return null
+        if (preConnect) {
+            // Retain the validated pre-connect window across stale disconnected history replays
+            // and the brief UNKNOWN-admission transition frame before native ownership is confirmed.
+            if (!latest.state.sessionActive || latest.metadata.admission == NativeAdmission.UNKNOWN) {
+                return this
+            }
+            if (latest.metadata.admission != NativeAdmission.HYPEREARS) {
+                return null
+            }
+            return latest.copy(id = id, preConnect = false)
+        }
+        if (latest.producer != producer) return null
         // Native ownership is sticky for this physical connection, including an older snapshot.
         if (latest.metadata.connection == metadata.connection &&
             latest.metadata.admission == NativeAdmission.SYSTEM) return null
@@ -45,9 +60,28 @@ internal data class NativeWindowRequest(
         session: String,
         metadata: NativePresentationMetadata,
         producer: IBinder,
+        keepPreConnect: Boolean = false,
     ): NativeWindowRequest? {
-        if (state.address != this.state.address || producer != this.producer || session != this.session ||
-            metadata.connection != this.metadata.connection || metadata.admission == NativeAdmission.SYSTEM
+        if (state.address != this.state.address || metadata.admission == NativeAdmission.SYSTEM) {
+            return null
+        }
+        if (preConnect) {
+            if (!state.sessionActive || metadata.admission == NativeAdmission.UNKNOWN) {
+                return this
+            }
+            if (metadata.admission != NativeAdmission.HYPEREARS) return null
+            // Seamlessly promote a lid-open pre-connect window into the authoritative Bluetooth session,
+            // or retain pre-connect mode when receiving another pre-connect telemetry frame.
+            return copy(
+                state = state,
+                session = session,
+                metadata = metadata,
+                producer = producer,
+                preConnect = keepPreConnect,
+            )
+        }
+        if (producer != this.producer || session != this.session ||
+            metadata.connection != this.metadata.connection
         ) {
             return null
         }
@@ -57,11 +91,13 @@ internal data class NativeWindowRequest(
     }
 
     companion object {
+        const val LAUNCH_TIMEOUT_MS = 2_500L
         const val ACTIVITY = "com.android.bluetooth.ble.app.fastconnect.MiuiFastConnectActivity"
         private const val PAYLOAD = "dev.hyperears.native_snapshot"
         private const val DEADLINE = "dev.hyperears.native_deadline"
         private const val ADDRESS = "dev.hyperears.native_address"
         private const val KIND = "dev.hyperears.native_window_kind"
+        private const val PRE_CONNECT = "dev.hyperears.native_preconnect"
 
         fun launch(context: Context, request: NativeWindowRequest, device: android.bluetooth.BluetoothDevice) {
             val projection = requireNotNull(NativeHeadsetProjection.from(request.state))
@@ -74,9 +110,10 @@ internal data class NativeWindowRequest(
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(NativePresentationContract.EXTRA_WINDOW, request.id)
                 .putExtra(PAYLOAD, payload)
-                .putExtra(DEADLINE, SystemClock.elapsedRealtime() + 5_000)
+                .putExtra(DEADLINE, SystemClock.elapsedRealtime() + LAUNCH_TIMEOUT_MS)
                 .putExtra(ADDRESS, projection.address)
                 .putExtra(KIND, request.kind.name)
+                .putExtra(PRE_CONNECT, request.preConnect)
                 .putExtra("android.bluetooth.device.extra.DEVICE", device)
                 .putExtra("headset_addresses", projection.address)
                 .putExtra("device_name_over_write", projection.name)
@@ -104,9 +141,10 @@ internal data class NativeWindowRequest(
             val producer = NativePresentationContract.producer(payload)?.takeIf { it.isBinderAlive } ?: return null
             val kind = intent.getStringExtra(KIND)?.let { value -> NativeWindowKind.entries.find { it.name == value } }
                 ?: if (!intent.hasExtra(KIND)) NativeWindowKind.AIRPODS else return null
+            val preConnect = intent.getBooleanExtra(PRE_CONNECT, false)
             if (!state.sessionActive || metadata.admission != NativeAdmission.HYPEREARS ||
                 state.address != (intent.getStringExtra(ADDRESS) ?: intent.getStringExtra("headset_addresses"))) return null
-            return NativeWindowRequest(id, state, session, metadata, producer, kind)
+            return NativeWindowRequest(id, state, session, metadata, producer, kind, preConnect)
         }
     }
 }

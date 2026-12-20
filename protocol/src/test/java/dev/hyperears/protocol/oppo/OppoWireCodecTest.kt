@@ -131,6 +131,25 @@ class OppoWireCodecTest {
         )
     }
 
+    @Test
+    fun parsesActiveWearAndCaseLidPositionReports() {
+        val openFrame = decode(
+            hex("AA 0F 00 00 04 02 FF 08 00 02 03 01 04 02 07 03 04"),
+        )
+        assertEquals(
+            OppoWireCodec.WearState(left = 0x04, right = 0x07, case = 0x04),
+            OppoWireCodec.parseWearState(openFrame),
+        )
+
+        val closedFrame = decode(
+            hex("AA 0F 00 00 04 02 FF 08 00 02 03 01 00 02 00 03 00"),
+        )
+        assertEquals(
+            OppoWireCodec.WearState(left = 0x00, right = 0x00, case = 0x00),
+            OppoWireCodec.parseWearState(closedFrame),
+        )
+    }
+
     private fun packet(command: Int, payload: ByteArray): ByteArray =
         OppoWireCodec.packet(command = command, payload = payload)
 

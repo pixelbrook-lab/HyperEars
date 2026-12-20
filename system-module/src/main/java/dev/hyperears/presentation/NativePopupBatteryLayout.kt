@@ -3,6 +3,7 @@ package dev.hyperears.presentation
 import android.annotation.SuppressLint
 import android.view.View
 import android.widget.RelativeLayout
+import dev.hyperears.integration.EarbudState
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -11,7 +12,13 @@ internal class NativePopupBatteryLayout private constructor(
     val render: Method,
     private val ids: Map<String, Int>,
 ) {
-    fun apply(root: View, projection: NativeHeadsetProjection): Boolean {
+    @SuppressLint("DiscouragedApi")
+    fun apply(
+        root: View,
+        projection: NativeHeadsetProjection,
+        state: EarbudState? = null,
+        noiseControlBar: PopupNoiseControlBar? = null,
+    ): Boolean {
         // Validate every named container before making any change. Never infer a View hierarchy.
         val containers = ids.mapValues { (name, id) ->
             require(root.resources.getResourceTypeName(id) == "id")
@@ -30,6 +37,13 @@ internal class NativePopupBatteryLayout private constructor(
             val visibility = if (visible) View.VISIBLE else View.GONE
             changed = changed || view.visibility != visibility
             view.visibility = visibility
+        }
+        if (state != null && noiseControlBar != null) {
+            val anchorView = if (projection.singleBattery) containers[SINGLE] else containers[EARS]
+            val parentGroup = anchorView?.parent as? RelativeLayout
+            if (anchorView != null && parentGroup != null) {
+                noiseControlBar.apply(root, parentGroup, anchorView.id, state)
+            }
         }
         return changed
     }

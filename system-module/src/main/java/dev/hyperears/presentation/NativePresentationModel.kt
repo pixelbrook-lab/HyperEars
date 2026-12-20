@@ -122,6 +122,48 @@ internal class ConnectionPresentationGate(private val freshnessMs: Long = 10_000
         return true
     }
 
+    fun markConsumed(connection: HeadsetConnection) {
+        pending.remove(connection.id)
+        consumed[connection.id] = connection.connectedAtElapsedMs
+    }
+
     fun retire(id: String) { consumed.remove(id); pending.remove(id) }
     fun clear() { consumed.clear(); pending.clear() }
 }
+
+/** Submitting an Activity does not imply it opened. Only a matching UI receipt consumes a connection. */
+internal class PopupLaunch(
+    val id: String,
+    val address: String,
+    var preConnect: Boolean,
+    private val mayRetry: Boolean,
+) {
+    var confirmed = false
+        private set
+    var waitingFor: HeadsetConnection? = null
+        private set
+
+    fun track(connection: HeadsetConnection) {
+        if (!confirmed) waitingFor = connection
+    }
+
+    fun confirm(): HeadsetConnection? {
+        confirmed = true
+        return waitingFor.also { waitingFor = null }
+    }
+
+    fun shouldRetry(latest: NativePresentationMetadata): Boolean =
+        !confirmed && mayRetry && !latest.replay && waitingFor == latest.connection &&
+            latest.admission == NativeAdmission.HYPEREARS
+}
+
+internal fun isFastConnectDialog(owner: String?): Boolean =
+    owner == "MiuiFastConnectActivity_Plugin" || owner == "MiuiFastConnectActivity"
+
+/** A cold UI process asks both package processes for state. The echo of an already-live
+ * connection must not overwrite its transient eligibility while the plugin is loading. */
+internal fun NativePresentationMetadata.isReplayOfLive(
+    previous: NativePresentationMetadata?,
+    sameSession: Boolean,
+): Boolean = replay && sameSession && previous != null && !previous.replay &&
+    connection == previous.connection && admission == previous.admission

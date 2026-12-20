@@ -3,6 +3,7 @@ package dev.hyperears.presentation
 import android.content.Context
 import android.os.IBinder
 import dev.hyperears.integration.EarbudState
+import dev.hyperears.integration.NoiseMode
 
 /** AirPods-shaped native renderer; all admission and window ownership stay in the shared bridge. */
 internal class AirPodsWindowBridge(
@@ -11,7 +12,8 @@ internal class AirPodsWindowBridge(
     onOpened: (String, IBinder) -> Unit,
     onClosed: (String) -> Unit,
     openSettings: (Context, EarbudState) -> Boolean,
-) : NativeWindowBridge(context, forBinding, onOpened, onClosed, openSettings) {
+    onSelectNoiseMode: (String, NoiseMode, String?) -> Unit = { _, _, _ -> },
+) : NativeWindowBridge(context, forBinding, onOpened, onClosed, openSettings, onSelectNoiseMode) {
     private lateinit var symbols: AirPodsWindowSymbols
     override val serviceContract = NativeWindowServiceContract.AIRPODS
 

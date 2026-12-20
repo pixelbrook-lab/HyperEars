@@ -26,7 +26,7 @@ abstract class OpoProtocolAdapter : StandardEarbudAdapter() {
     open val wireConfig: OppoWireConfig = OppoWireConfig.STANDARD
 
     override fun createProtocolSession(): ProtocolSession =
-        OppoProtocolSession(wireConfig)
+        OppoProtocolSession(wireConfig, reportCaseLid = id == OppoEncoFree4Adapter.ID)
 
     companion object {
         const val RFCOMM_UUID = "0000079a-d102-11e1-9b23-00025b00a5a5"
@@ -127,11 +127,13 @@ data class OppoWireConfig(
 
 private class OppoProtocolSession(
     private val configuration: OppoWireConfig,
+    private val reportCaseLid: Boolean,
 ) : ProtocolSession {
     private val decoder = OppoWireCodec.Decoder()
     private var handshakePublished = false
     private var battery = EarbudBattery()
     private var pendingNotificationRegistration: ByteArray? = null
+    private var lastCaseWearState: Int? = null
 
     override fun initialReadCommands(): List<ByteArray> = listOf(
         OppoWireCodec.queryNotificationSupport,
@@ -170,6 +172,17 @@ private class OppoProtocolSession(
                         ?.let(OppoWireCodec::registerNotifications)
                     handshakePublished = true
                     add(ProtocolEvent.HandshakeAccepted)
+                    return@buildList
+                }
+                OppoWireCodec.parseWearState(frame)?.let { wear ->
+                    // Other OPO models may use the same component byte for a different purpose.
+                    if (!reportCaseLid) return@buildList
+                    // Only an observed closed → open edge is meaningful. A partial battery
+                    // report may omit the case entirely, even while the lid stays open.
+                    wear.case?.let { value ->
+                        if (lastCaseWearState == 0 && value == 0x04) add(ProtocolEvent.CaseLidOpened)
+                        lastCaseWearState = value
+                    }
                     return@buildList
                 }
                 OppoWireCodec.parseBatteryState(frame)?.let { state ->
@@ -219,6 +232,7 @@ private class OppoProtocolSession(
         handshakePublished = false
         battery = EarbudBattery()
         pendingNotificationRegistration = null
+        lastCaseWearState = null
     }
 
     private fun MutableList<ProtocolEvent>.publishHandshakeIfNeeded() {

@@ -530,29 +530,34 @@ internal val supportBrands = listOf(
 
 internal val projectLinks = listOf(
     ProjectLink(
-        title = "源代码",
-        detail = "github.com/silverpoetry/HyperEars",
+        title = "定制版源代码",
+        detail = "github.com/pixelbrook-lab/HyperEars",
+        url = "https://github.com/pixelbrook-lab/HyperEars",
+    ),
+    ProjectLink(
+        title = "上游项目",
+        detail = "silverpoetry / HyperEars",
         url = "https://github.com/silverpoetry/HyperEars",
     ),
     ProjectLink(
         title = "问题反馈",
         detail = "提交兼容性问题或功能建议",
-        url = "https://github.com/silverpoetry/HyperEars/issues/new/choose",
+        url = "https://github.com/pixelbrook-lab/HyperEars/issues/new/choose",
     ),
     ProjectLink(
         title = "开源许可",
         detail = "GNU GPL-3.0-only",
-        url = "https://github.com/silverpoetry/HyperEars/blob/main/LICENSE",
+        url = "https://github.com/pixelbrook-lab/HyperEars/blob/main/LICENSE",
     ),
     ProjectLink(
         title = "第三方声明",
         detail = "协议来源与第三方许可",
-        url = "https://github.com/silverpoetry/HyperEars/blob/main/THIRD_PARTY_NOTICES.md",
+        url = "https://github.com/pixelbrook-lab/HyperEars/blob/main/THIRD_PARTY_NOTICES.md",
     ),
     ProjectLink(
         title = "隐私说明",
         detail = "本地数据处理与权限边界",
-        url = "https://github.com/silverpoetry/HyperEars/blob/main/PRIVACY.md",
+        url = "https://github.com/pixelbrook-lab/HyperEars/blob/main/PRIVACY.md",
     ),
 )
 

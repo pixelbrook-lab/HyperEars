@@ -234,6 +234,7 @@ abstract class EarbudAdapter(
                 replacement.disabledReplacementAdapterIds = disabledReplacementAdapterIds
                 replacement.adoptProtocolState(this)
             }
+        val caseLidOpened = events.any { it === ProtocolEvent.CaseLidOpened }
         changed = changed || snapshot() != previousSnapshot
         return AdapterIoResult(
             commands = commands,
@@ -243,6 +244,7 @@ abstract class EarbudAdapter(
             effects = eventScope.effects(),
             batteryObservations = batteryObservations,
             acceptedFeatureReports = acceptedFeatureReports,
+            caseLidOpened = caseLidOpened,
         )
     }
 

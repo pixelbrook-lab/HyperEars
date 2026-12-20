@@ -77,6 +77,7 @@ internal class EarbudDeviceSession(
             session: EarbudDeviceSession,
             snapshot: Snapshot,
             batteryObservations: List<EarbudBattery>,
+            caseLidOpened: Boolean,
         )
     }
 
@@ -327,6 +328,10 @@ internal class EarbudDeviceSession(
             var written = false
             runCatching {
                 transactionMutex.withLock {
+                    if (closed.get() || channel !== activeChannel || externalControlApp != null) {
+                        reject()
+                        return@withLock
+                    }
                     val result = adapter.executeControl(request)
                     if (!result.accepted) {
                         reject()
@@ -706,7 +711,13 @@ internal class EarbudDeviceSession(
                 if (report is NoiseModeFeatureState) eventHistory.observeMode(report.mode)
             }
         }
-        if (publishRequired || observations.isNotEmpty()) publishSnapshot(observations)
+        val lidOpened = result.caseLidOpened &&
+            channel === activeChannel &&
+            lifecycle.protocolReady &&
+            externalControlApp == null
+        if (publishRequired || observations.isNotEmpty() || lidOpened) {
+            publishSnapshot(observations, caseLidOpened = lidOpened)
+        }
         result
     }
 
@@ -823,8 +834,11 @@ internal class EarbudDeviceSession(
         return true
     }
 
-    private fun publishSnapshot(batteryObservations: List<EarbudBattery> = emptyList()) {
-        listener.onSnapshotChanged(this, snapshot(), batteryObservations)
+    private fun publishSnapshot(
+        batteryObservations: List<EarbudBattery> = emptyList(),
+        caseLidOpened: Boolean = false,
+    ) {
+        listener.onSnapshotChanged(this, snapshot(), batteryObservations, caseLidOpened)
     }
 
     private suspend fun sendCommands(

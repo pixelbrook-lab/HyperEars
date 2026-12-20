@@ -10,9 +10,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Message
 import android.view.View
+import android.widget.LinearLayout
 import dev.hyperears.bridge.NativePresentationContract
 import dev.hyperears.hook.ModuleLog
 import dev.hyperears.integration.EarbudState
+import dev.hyperears.integration.NoiseMode
 import java.lang.reflect.Method
 
 /** Display-only use of the old Xiaomi controller; it never binds the real FastConnect service. */
@@ -22,7 +24,8 @@ internal class LegacyXiaomiWindowBridge(
     onOpened: (String, IBinder) -> Unit,
     onClosed: (String) -> Unit,
     openSettings: (Context, EarbudState) -> Boolean,
-) : NativeWindowBridge(context, forBinding, onOpened, onClosed, openSettings) {
+    onSelectNoiseMode: (String, NoiseMode, String?) -> Unit = { _, _, _ -> },
+) : NativeWindowBridge(context, forBinding, onOpened, onClosed, openSettings, onSelectNoiseMode) {
     private lateinit var symbols: LegacyWindowSymbols
     override val serviceContract = NativeWindowServiceContract.LEGACY
     override fun resolveSymbols(): NativeWindowSymbols = LegacyWindowSymbols(appClassLoader).also { symbols = it }
@@ -89,6 +92,12 @@ internal class LegacyXiaomiWindowBridge(
         // Native broadcast telemetry and connection requests are outside this display session.
         listOf(symbols.registerReceiver, symbols.startPair, symbols.selectDialog).forEach { method ->
             hookBefore(method) { if (bindingFor(instance) != null) result = null }
+        }
+        // Skip empty XML cloud-record parsing in modifyView() to avoid 3x System.err stack traces and ~25ms stall.
+        listOf("isSupportHarman", "isSupportDolby").forEach { methodName ->
+            runCatching { NativeMembers.method(symbols.base, methodName) }.onSuccess { method ->
+                hookBefore(method) { if (bindingFor(instance) != null) result = false }
+            }
         }
         hookBefore(symbols.nativeBatteryCallback) {
             val binding = bindingFor(instance) ?: return@hookBefore
@@ -157,9 +166,35 @@ internal class LegacyXiaomiWindowBridge(
         val newStyle = NativeMembers.get(owner, "mNewExposeUI") == "new_expose_style" &&
             NativeMembers.get(owner, "mNeedNewExposeUI") == true
         val labelId = NativeMembers.field(owner.javaClass, "mTextHeadset").getInt(owner)
-        symbols.resources.apply(binding.activity, root, projection(binding), newStyle, icons,
-            binding.activity.getString(labelId)) {
+        symbols.resources.apply(
+            binding.activity,
+            root,
+            projection(binding),
+            newStyle,
+            icons,
+            binding.activity.getString(labelId),
+            binding.state,
+            noiseControlBar,
+        ) {
             getDrawable.invoke(resources, it) as? Drawable
+        }
+        adjustDialogHeightForNoiseControls(binding)
+    }
+
+    private fun adjustDialogHeightForNoiseControls(binding: Binding) {
+        if (!PopupNoiseControlBar.supportsPopupControls(binding.state)) return
+        runCatching {
+            val owner = binding.controller
+            val panel = NativeMembers.method(symbols.base, "getParentPanel").invoke(owner) as? LinearLayout ?: return
+            val lp = panel.layoutParams ?: return
+            val density = binding.activity.resources.displayMetrics.density
+            val minStandardPx = (390f * density).toInt()
+            val maxStandardPx = (460f * density).toInt()
+            val targetPx = (484f * density).toInt()
+            if (lp.height in minStandardPx..maxStandardPx && lp.height != targetPx) {
+                lp.height = targetPx
+                panel.layoutParams = lp
+            }
         }
     }
 

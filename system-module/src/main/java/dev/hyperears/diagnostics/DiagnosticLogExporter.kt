@@ -105,7 +105,7 @@ internal object DiagnosticLogExporter {
             [ -f "${'$'}f" ] || continue
             awk -v file="${'$'}f" '
               /^\[ / {
-                keep = index(${'$'}0, "[dev.hyperears,") > 0
+                keep = index(${'$'}0, "[dev.hyperears,") > 0 || index(${'$'}0, "HyperEars/") > 0 || index(${'$'}0, "dev.hyperears") > 0
                 if (keep && !header) {
                   printf "\\n===== %s =====\\n", file
                   header = 1

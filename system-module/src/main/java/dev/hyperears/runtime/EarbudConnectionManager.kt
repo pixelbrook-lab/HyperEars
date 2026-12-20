@@ -2,14 +2,25 @@ package dev.hyperears.runtime
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.Binder
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import dev.hyperears.bridge.BroadcastIdentity
+import dev.hyperears.bridge.ExternalControllerContract
+import dev.hyperears.bridge.ExternalControllerOverride
+import dev.hyperears.bridge.ExternalControllerUpdate
+import dev.hyperears.bridge.ExternalPresentMode
+import dev.hyperears.bridge.NativePresentationContract
 import dev.hyperears.bridge.StateBroadcaster
 import dev.hyperears.diagnostics.SessionHistorySnapshot
 import dev.hyperears.hook.ModuleLog
 import dev.hyperears.hook.maskBluetoothAddress
 import dev.hyperears.integration.ControlRequest
+import dev.hyperears.integration.NoiseMode
+import dev.hyperears.integration.PlatformReservedHeadsetPolicy
 import dev.hyperears.integration.StandardControlRequest
 import dev.hyperears.integration.DeviceLifecycle
 import dev.hyperears.integration.EarbudAdapter
@@ -54,6 +65,8 @@ internal class EarbudConnectionManager(
         val token: String,
         val candidateAdapterId: String,
         var state: EarbudState,
+        var baseState: EarbudState = state,
+        val lidGate: ConnectedLidGate = ConnectedLidGate(),
         val batteryPolicy: BatteryReminderPolicy = BatteryReminderPolicy(),
     )
 
@@ -92,6 +105,12 @@ internal class EarbudConnectionManager(
     private val physicalConnections = mutableMapOf<String, HeadsetConnection>()
     private val presentationAdmissions = mutableMapOf<String, NativeAdmission>()
 
+    fun onClassicDisconnected(address: String) = synchronized(lifecycleLock) {
+        val key = normalizeAddress(address)
+        pendingPopupNoiseModes.clear(key)
+        if (sessions[key] == null) externalOverrides.remove(key)
+    }
+
     fun onPhysicalConnected(address: String) = synchronized(lifecycleLock) {
         if (!closed) physicalConnections.getOrPut(normalizeAddress(address)) {
             HeadsetConnection(UUID.randomUUID().toString(), SystemClock.elapsedRealtime())
@@ -111,6 +130,8 @@ internal class EarbudConnectionManager(
             if (admission == NativeAdmission.SYSTEM) {
                 systemOwnedAddresses += key
                 observedDevices.remove(key)
+                pendingPopupNoiseModes.clear(key)
+                externalOverrides.remove(key)
                 removals = removeLocked(address)
                 return@synchronized null
             }
@@ -135,6 +156,11 @@ internal class EarbudConnectionManager(
 
     private var activeControlAppPackages: Set<String> = emptySet()
     private var externalControlEnabled = true
+    private var externalBridgeEnabled = false
+    private val externalOverrides = mutableMapOf<String, ExternalControllerOverride>()
+    private val pendingPopupNoiseModes = PopupNoiseQueue()
+    private val preConnectExpiry = mutableMapOf<String, Runnable>()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var modulePaused = false
     private var disabledAdapterIds: Set<String> = emptySet()
     private var forcedAdapterIds: Map<String, String> = emptyMap()
@@ -199,7 +225,7 @@ internal class EarbudConnectionManager(
                     initialExternalControlEnabled = externalControlEnabled,
                 )
                 val runtime = session.snapshot()
-                val state = initialState.copy(
+                val baseState = initialState.copy(
                     adapter = runtime.adapter,
                     deviceName = session.deviceName,
                     address = address,
@@ -207,12 +233,16 @@ internal class EarbudConnectionManager(
                     features = runtime.runtime.features,
                     revision = initialState.revision + 1,
                 )
+                preConnectExpiry.remove(key)?.let(mainHandler::removeCallbacks)
+                val activeOverride = externalOverrides[key]?.takeIf { externalBridgeEnabled }
+                val state = activeOverride?.applyTo(baseState, session.deviceName) ?: baseState
                 val record = SessionRecord(
                     session = session,
                     identity = identity,
                     token = UUID.randomUUID().toString(),
                     candidateAdapterId = earbudAdapter.id,
                     state = state,
+                    baseState = baseState,
                 )
                 sessions[key] = record
                 presentationAdmissions[key] = NativeAdmission.UNKNOWN
@@ -260,9 +290,14 @@ internal class EarbudConnectionManager(
                 if (address == null) {
                     physicalConnections.clear()
                     presentationAdmissions.clear()
+                    externalOverrides.clear()
+                    pendingPopupNoiseModes.clear()
                 } else {
-                    physicalConnections.remove(normalizeAddress(address))
-                    presentationAdmissions.remove(normalizeAddress(address))
+                    val norm = normalizeAddress(address)
+                    physicalConnections.remove(norm)
+                    presentationAdmissions.remove(norm)
+                    externalOverrides.remove(norm)
+                    pendingPopupNoiseModes.clear(norm)
                 }
             }
         }
@@ -283,6 +318,8 @@ internal class EarbudConnectionManager(
             val newlyClaimed = systemOwnedAddresses.add(key)
             presentationAdmissions[key] = NativeAdmission.SYSTEM
             observedDevices.remove(key)
+            externalOverrides.remove(key)
+            pendingPopupNoiseModes.clear(key)
             newlyClaimed to removeLocked(address)
         }
         finishRemovals(result.second)
@@ -406,9 +443,153 @@ internal class EarbudConnectionManager(
         val removals = synchronized(lifecycleLock) {
             if (closed || modulePaused == paused) return
             modulePaused = paused
+            if (paused) {
+                pendingPopupNoiseModes.clear()
+                externalOverrides.clear()
+            }
             if (paused) removeLocked(address = null) else emptyList()
         }
         finishRemovals(removals)
+    }
+
+    /** Enables or disables third-party controller state injection and native card bridging. */
+    fun updateExternalBridgeEnabled(enabled: Boolean) {
+        val restored = synchronized(lifecycleLock) {
+            if (closed || externalBridgeEnabled == enabled) return
+            externalBridgeEnabled = enabled
+            if (!enabled) {
+                externalOverrides.clear()
+                sessions.mapNotNull { (key, record) ->
+                    val reverted = record.baseState.copy(
+                        retainedCasePercent = retainedCaseFor(record, record.baseState),
+                    )
+                    updateStateLocked(key, record, reverted)
+                }
+            } else {
+                emptyList()
+            }
+        }
+        restored.forEach(::publish)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun applyExternalControllerUpdate(update: ExternalControllerUpdate): Boolean {
+        if (synchronized(lifecycleLock) { closed || modulePaused || !externalBridgeEnabled }) return false
+        val key = normalizeAddress(update.address)
+        val btAdapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter ?: return false
+        val device = runCatching { btAdapter.getRemoteDevice(key) }.getOrNull() ?: return false
+        val resolvedController = ExternalControllerContract.resolveControllerSpec(
+            appContext,
+            update.controllerPackage,
+            update.controllerName,
+        ) ?: return false
+
+        var stateToPublish: Snapshot? = null
+        var presentRequest: Pair<Snapshot, Boolean>? = null
+        val accepted = synchronized(lifecycleLock) {
+            if (closed || modulePaused || !externalBridgeEnabled || key in systemOwnedAddresses) {
+                return@synchronized false
+            }
+            val existing = externalOverrides[key]
+            if (existing != null && !existing.belongsTo(resolvedController.packageName)) return@synchronized false
+            val existingRecord = sessions[key]
+            if (existingRecord == null) {
+                val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+                if (!bonded) return@synchronized false
+                val identity = device.toEarbudIdentity()
+                if (!identity.standardHeadset || PlatformReservedHeadsetPolicy.reserves(identity)) return@synchronized false
+                if (EarbudAdapterRegistry.forIntegration(identity, disabledAdapterIds, forcedAdapterIds[key]) == null) {
+                    return@synchronized false
+                }
+            }
+            val merged = (existing ?: ExternalControllerOverride(key))
+                .merge(update, resolvedController)
+            externalOverrides[key] = merged
+            if (!merged.supportedNoiseModes.isNullOrEmpty()) pendingPopupNoiseModes.clear(key)
+
+            if (existingRecord != null) {
+                val projected = merged.applyTo(existingRecord.baseState, existingRecord.session.deviceName)
+                val withRetained = projected.copy(
+                    retainedCasePercent = retainedCaseFor(existingRecord, projected),
+                )
+                val updatedSnapshot = updateStateLocked(key, existingRecord, withRetained)
+                stateToPublish = updatedSnapshot
+                if (update.present != ExternalPresentMode.NONE) {
+                    val snap = updatedSnapshot ?: snapshotLocked(existingRecord.state, existingRecord.token)
+                    presentRequest = snap to false
+                }
+                true
+            } else {
+                // A controller may send a preview before A2DP. Never retain it until an
+                // unrelated connection much later, even if no clear/disconnect ever arrives.
+                preConnectExpiry.remove(key)?.let(mainHandler::removeCallbacks)
+                val expiry = Runnable {
+                    synchronized(lifecycleLock) {
+                        if (sessions[key] == null && externalOverrides[key] === merged) {
+                            externalOverrides.remove(key)
+                        }
+                        if (externalOverrides[key] == null) preConnectExpiry.remove(key)
+                    }
+                }
+                preConnectExpiry[key] = expiry
+                mainHandler.postDelayed(expiry, PopupNoiseQueue.TTL_MS)
+                if (update.present != ExternalPresentMode.NONE) {
+                    val nextRev = (lastRevisions[key] ?: 0L) + 1L
+                    lastRevisions[key] = nextRev
+                    val rawName = runCatching { device.name }.getOrNull()
+                    val preState = merged.applyTo(
+                        EarbudState(address = key, deviceName = rawName, revision = nextRev),
+                        rawName,
+                    ).copy(revision = nextRev)
+                    val connection = HeadsetConnection("ext-preconnect-$key-$nextRev", SystemClock.elapsedRealtime())
+                    val metadata = NativePresentationMetadata(
+                        connection = connection,
+                        admission = presentationAdmissions[key] ?: NativeAdmission.HYPEREARS,
+                    )
+                    presentRequest = Snapshot(preState, "ext-session-$key", metadata) to true
+                }
+                true
+            }
+        }
+        if (!accepted) return false
+
+        stateToPublish?.let(::publish)
+        presentRequest?.let { (snap, preConnect) ->
+            val meta = snap.presentation ?: NativePresentationMetadata(
+                HeadsetConnection("ext-${UUID.randomUUID()}", SystemClock.elapsedRealtime()),
+                NativeAdmission.HYPEREARS,
+            )
+            BroadcastIdentity.send(
+                appContext,
+                NativePresentationContract.externalPresent(
+                    state = snap.state,
+                    sessionToken = snap.sessionToken,
+                    metadata = meta,
+                    producer = presentationProducer,
+                    mode = update.present,
+                    preConnect = preConnect,
+                ),
+            )
+        }
+        ModuleLog.debug(COMPONENT) {
+            "external controller update address=${maskBluetoothAddress(key)} " +
+                "pkg=${resolvedController.packageName} present=${update.present}"
+        }
+        return true
+    }
+
+    fun clearExternalController(address: String, sender: String): Boolean {
+        val restored = synchronized(lifecycleLock) {
+            val key = normalizeAddress(address)
+            if (closed || !externalBridgeEnabled || externalOverrides[key]?.belongsTo(sender) != true) return false
+            externalOverrides.remove(key)
+            preConnectExpiry.remove(key)?.let(mainHandler::removeCallbacks)
+            val record = sessions[key] ?: return true
+            val reverted = record.baseState.copy(retainedCasePercent = retainedCaseFor(record, record.baseState))
+            updateStateLocked(key, record, reverted)
+        }
+        restored?.let(::publish)
+        return true
     }
 
     fun execute(
@@ -416,30 +597,108 @@ internal class EarbudConnectionManager(
         address: String,
         sessionToken: String,
     ): Boolean {
-        val target = synchronized(lifecycleLock) {
-            if (modulePaused) return false
-            sessions[normalizeAddress(address)]?.takeIf {
-                it.token == sessionToken &&
-                    it.state.sessionActive &&
-                    it.state.address.equals(address, ignoreCase = true)
-            }?.let { it to it.state.connected }
-        } ?: return false
-        val (record, connected) = target
+        val (record, externalCommand) = synchronized(lifecycleLock) {
+            if (closed || modulePaused) return false
+            val key = normalizeAddress(address)
+            val live = sessions[key]?.takeIf {
+                it.token == sessionToken && it.state.sessionActive && key !in systemOwnedAddresses
+            } ?: return false
+            val owner = externalOverrides[key]?.takeIf { externalBridgeEnabled }
+            val pkg = owner?.controllerApp?.packageName
+            val command = if (pkg == null) null else when (request) {
+                is StandardControlRequest.SetNoiseMode ->
+                    if (request.mode in owner.supportedNoiseModes.orEmpty()) {
+                        ExternalControllerContract.commandSetNoiseMode(pkg, key, request.mode)
+                    } else null
+                StandardControlRequest.Refresh -> ExternalControllerContract.commandRefresh(pkg, key)
+                else -> ExternalControllerContract.commandCustomControl(pkg, key, request)
+            }
+            if (request is StandardControlRequest.SetNoiseMode) pendingPopupNoiseModes.clear(key)
+            live to command
+        }
+        if (externalCommand != null && request !== StandardControlRequest.Refresh) {
+            return sendControllerCommand(externalCommand)
+        }
+        val notified = externalCommand?.let(::sendControllerCommand) == true
+        if (!record.session.adapter.supportsControl(request)) return notified
+        if (request === StandardControlRequest.Refresh && !record.state.connected) {
+            return record.session.requestConnection() || notified
+        }
+        return (record.state.connected && record.session.execute(request)) || notified
+    }
 
-        if (!record.session.adapter.supportsControl(request)) {
-            return false
+    private fun sendControllerCommand(intent: android.content.Intent): Boolean =
+        runCatching { BroadcastIdentity.send(appContext, intent) }
+            .onFailure { ModuleLog.warn(COMPONENT, "external controller command dispatch failed", it) }
+            .isSuccess
+
+    /** A tap is a request. Only adapter or controller reports can update the published mode. */
+    fun applyPopupNoiseControl(address: String, mode: NoiseMode, sessionToken: String?): Boolean {
+        val key = normalizeAddress(address)
+        var wake: EarbudDeviceSession? = null
+        val command = synchronized(lifecycleLock) {
+            if (closed || modulePaused || key in systemOwnedAddresses) return false
+            val record = sessions[key]?.takeIf { it.state.sessionActive }
+            if (sessionToken != null && sessionToken != record?.token) return false
+            val owner = externalOverrides[key]?.takeIf { externalBridgeEnabled }
+            val pkg = owner?.controllerApp?.packageName
+            if (pkg != null && mode in owner.supportedNoiseModes.orEmpty()) {
+                pendingPopupNoiseModes.clear(key)
+                ExternalControllerContract.commandSetNoiseMode(pkg, key, mode)
+            } else {
+                if (record?.state?.lifecycle?.externalControlApp != null) return false
+                val pending = pendingPopupNoiseModes.offer(key, mode, SystemClock.elapsedRealtime(), record?.token)
+                mainHandler.postDelayed({
+                    synchronized(lifecycleLock) { pendingPopupNoiseModes.remove(key, pending) }
+                }, PopupNoiseQueue.TTL_MS)
+                if (record != null && !record.state.connected) wake = record.session
+                null
+            }
         }
-        if (request is StandardControlRequest.Refresh && !connected) {
-            return record.session.requestConnection()
+        if (command != null) return sendControllerCommand(command)
+        wake?.requestConnection()
+        flushPendingPopupNoise(key)
+        return true
+    }
+
+    /** Called on the main thread, serializing retries with taps. Wait for session events while
+     * offline, and retry bounded pacing rejections without extending the original deadline. */
+    private fun flushPendingPopupNoise(key: String, expected: PopupNoiseQueue.Pending? = null) {
+        val (session, pending) = synchronized(lifecycleLock) {
+            if (closed || modulePaused || key in systemOwnedAddresses) return
+            val record = sessions[key] ?: return
+            val tap = pendingPopupNoiseModes.current(key, SystemClock.elapsedRealtime(), record.token) ?: return
+            if (expected != null && expected !== tap) return
+            if (record.state.lifecycle.externalControlApp != null) {
+                pendingPopupNoiseModes.remove(key, tap)
+                return
+            }
+            if (!record.state.connected || !record.session.adapter.supportsControl(
+                    StandardControlRequest.SetNoiseMode(tap.mode),
+                )) return
+            pendingPopupNoiseModes.remove(key, tap)
+            record.session to tap
         }
-        if (!connected) return false
-        return record.session.execute(request)
+        if (session.execute(StandardControlRequest.SetNoiseMode(pending.mode))) return
+        synchronized(lifecycleLock) {
+            if (closed || modulePaused || sessions[key]?.session !== session) return
+            if (!pendingPopupNoiseModes.restoreIfEmpty(key, pending, SystemClock.elapsedRealtime())) return
+        }
+        mainHandler.postDelayed(
+            { flushPendingPopupNoise(key, pending) },
+            session.adapter.controlPolicy(StandardControlRequest.SetNoiseMode(pending.mode))
+                .cooldownMs.coerceAtLeast(POPUP_NOISE_RETRY_DELAY_MS),
+        )
     }
 
     override fun close() {
         val removals = synchronized(lifecycleLock) {
             if (closed) return
             closed = true
+            preConnectExpiry.values.forEach(mainHandler::removeCallbacks)
+            preConnectExpiry.clear()
+            pendingPopupNoiseModes.clear()
+            externalOverrides.clear()
             observedDevices.clear()
             removeLocked(address = null)
         }
@@ -450,16 +709,29 @@ internal class EarbudConnectionManager(
         session: EarbudDeviceSession,
         update: EarbudDeviceSession.Snapshot,
         batteryObservations: List<EarbudBattery>,
+        caseLidOpened: Boolean,
     ) {
+        var readyTap: PopupNoiseQueue.Pending? = null
+        var lidOpenSnapshotToPresent: Snapshot? = null
         val snapshot = synchronized(lifecycleLock) {
             val key = normalizeAddress(session.address)
             val record = sessions[key]?.takeIf { it.session === session }
                 ?: return
-            val projected = record.state.copy(
+            val baseProjected = record.baseState.copy(
                 adapter = update.adapter,
                 lifecycle = update.lifecycle,
                 features = update.runtime.features,
             )
+            record.baseState = baseProjected
+
+            if (update.lifecycle.externalControlApp != null) {
+                pendingPopupNoiseModes.clear(key)
+            } else if (baseProjected.connected) {
+                readyTap = pendingPopupNoiseModes.current(key, SystemClock.elapsedRealtime(), record.token)
+            }
+
+            val activeOverride = externalOverrides[key]?.takeIf { externalBridgeEnabled }
+            val projected = activeOverride?.applyTo(baseProjected, session.deviceName) ?: baseProjected
             val notice = when {
                 !projected.sessionActive || update.lifecycle.externalControlApp != null ->
                     record.batteryPolicy.suppress()
@@ -471,11 +743,42 @@ internal class EarbudConnectionManager(
                 else -> null
             }
             dispatchReminder(record, projected, notice)
-            updateStateLocked(key, record, projected.copy(
+            val changedSnapshot = updateStateLocked(key, record, projected.copy(
                 retainedCasePercent = retainedCaseFor(record, projected),
             ))
-        } ?: return
-        publish(snapshot)
+            if (caseLidOpened && record.state.sessionActive) {
+                if (record.lidGate.accept(SystemClock.elapsedRealtime())) {
+                    lidOpenSnapshotToPresent = changedSnapshot ?: snapshotLocked(record.state, record.token)
+                }
+            }
+            changedSnapshot
+        }
+        snapshot?.let(::publish)
+        lidOpenSnapshotToPresent?.let { lidSnap ->
+            val meta = lidSnap.presentation ?: NativePresentationMetadata(
+                HeadsetConnection("rfcomm-lid-${UUID.randomUUID()}", SystemClock.elapsedRealtime()),
+                NativeAdmission.HYPEREARS,
+            )
+            runCatching {
+                BroadcastIdentity.send(
+                    appContext,
+                    NativePresentationContract.caseLidOpened(
+                        state = lidSnap.state,
+                        sessionToken = lidSnap.sessionToken,
+                        metadata = meta,
+                        producer = presentationProducer,
+                    ),
+                )
+                ModuleLog.debug(COMPONENT) {
+                    "physical case lid opened while connected; popup dispatched address=${maskBluetoothAddress(session.address)}"
+                }
+            }.onFailure {
+                ModuleLog.warn(COMPONENT, "connected case lid-open popup dispatch failed", it)
+            }
+        }
+        readyTap?.let { tap ->
+            mainHandler.post { flushPendingPopupNoise(normalizeAddress(session.address), tap) }
+        }
     }
 
     private fun retainedCaseFor(record: SessionRecord, state: EarbudState): Int? =
@@ -492,7 +795,9 @@ internal class EarbudConnectionManager(
     }
 
     private fun updateStateLocked(key: String, record: SessionRecord, projected: EarbudState): Snapshot? {
-        if (projected == record.state) return null
+        // The underlying device state and the published projection have different revision
+        // histories. Compare content at the current revision to avoid rebroadcasting duplicates.
+        if (projected.copy(revision = record.state.revision) == record.state) return null
         val next = projected.copy(revision = record.state.revision + 1)
         record.state = next
         lastRevisions[key] = next.revision
@@ -506,6 +811,7 @@ internal class EarbudConnectionManager(
             listOf(normalizeAddress(address))
         }
         return keys.mapNotNull { key ->
+            pendingPopupNoiseModes.clear(key)
             val record = sessions.remove(key) ?: return@mapNotNull null
             dispatchReminder(record, record.state, record.batteryPolicy.suppress())
             val ended = record.state.copy(
@@ -580,5 +886,6 @@ internal class EarbudConnectionManager(
 
     private companion object {
         const val COMPONENT = "ConnectManager"
+        const val POPUP_NOISE_RETRY_DELAY_MS = 320L
     }
 }

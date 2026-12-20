@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   build:
+    # The public fork signs locally. Never attempt to use the upstream signing secrets here.
+    if: github.repository != 'pixelbrook-lab/HyperEars'
     name: Build signed APK without publishing a release
     runs-on: ubuntu-latest
     timeout-minutes: 30

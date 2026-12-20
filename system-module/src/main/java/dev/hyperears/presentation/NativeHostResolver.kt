@@ -3,6 +3,8 @@ package dev.hyperears.presentation
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.content.Context
+import android.os.Bundle
+import android.os.Handler
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import org.luckypray.dexkit.DexKitBridge
@@ -22,7 +24,6 @@ internal object NativeHostResolver {
     fun resolve(context: Context, onOwnershipChanged: (String?) -> Unit): Core {
         val loader = context.classLoader
         val legacy = LegacyNativeHostContract.inspect(context)
-        val legacyVerified = legacy.verified
         val stable = Core(
             ownership = runCatching { stableOwnership(context, onOwnershipChanged) },
             connectionHint = runCatching {
@@ -37,7 +38,7 @@ internal object NativeHostResolver {
                 require(getter.returnType == Int::class.javaPrimitiveType && !Modifier.isStatic(getter.modifiers))
                 NativePresentationFlow(loader, getter)
             },
-            legacyVerified = legacyVerified,
+            legacyVerified = legacy.verified,
             legacyFingerprint = legacy.digest,
         )
         if (stable.ownership.isSuccess && stable.connectionHint.isSuccess && stable.flow.isSuccess) return stable
@@ -45,29 +46,73 @@ internal object NativeHostResolver {
             System.loadLibrary("dexkit")
             DexKitBridge.create(context.applicationInfo.sourceDir).use { dex ->
                 dex.setThreadNum(1)
+                val structuralLegacy = !legacy.verified && legacy.candidate &&
+                    isStructuralLegacyHost(context, dex, loader)
+                val effectiveLegacy = legacy.verified || structuralLegacy
                 Core(
                     ownership = stable.ownership.recoverCatching {
-                        verifyOwnershipReaders(dex, legacyVerified)
+                        verifyOwnershipReaders(dex, effectiveLegacy)
                         NativeOwnershipStore.openVerified(context, onOwnershipChanged)
                     },
                     connectionHint = stable.connectionHint.recoverCatching {
-                        if (legacyVerified) {
+                        if (effectiveLegacy) {
                             legacyHint(dex, loader)
                         } else {
                             NativeHintSource.AirPods(airPodsState(dex, loader))
                         }
                     },
                     flow = stable.flow.recoverCatching { resolveFlow(dex, loader) },
-                    legacyVerified = legacyVerified,
+                    legacyVerified = effectiveLegacy,
                     legacyFingerprint = legacy.digest,
                 )
             }
         }.getOrElse { error ->
             Core(stable.ownership.recoverCatching { throw error },
                 stable.connectionHint.recoverCatching { throw error }, stable.flow.recoverCatching { throw error },
-                legacyVerified, legacy.digest)
+                legacy.verified, legacy.digest)
         }
     }
+
+    /**
+     * Allows minor OTA updates of early HyperOS 3 hosts (which have not yet merged Xiaomi's
+     * AirPods module) to retain legacy presentation only when every required member matches.
+     */
+    private fun isStructuralLegacyHost(
+        context: Context,
+        dex: DexKitBridge,
+        loader: ClassLoader,
+    ): Boolean = runCatching {
+        // If Xiaomi later merges the AirPods store into an OTA, defer to the modern AirPods path.
+        val hasAppleStore = dex.findMethod {
+            matcher { usingEqStrings("AirpodsModel") }
+        }.isNotEmpty()
+        if (hasAppleStore) return false
+
+        verifyXiaomiRegistrationReader(dex)
+        val host = Class.forName(NOTIFICATION, false, loader)
+        val textType = Class.forName("com.xiaomi.dist.statusbar.StatusBarGuideParams\$TextParams", false, loader)
+        textType.getConstructor(String::class.java, Int::class.javaObjectType)
+        NativeMembers.method(
+            host, "getParams",
+            Context::class.java, String::class.java, Int::class.javaPrimitiveType!!,
+            String::class.java, Boolean::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!,
+            textType, textType, String::class.java, String::class.java,
+        )
+        require(NativeMembers.field(host, "MSG_SHOW_CONNECTED_TOAST").getInt(null) == 104)
+        require(Handler::class.java.isAssignableFrom(NativeMembers.field(host, "mHandler").type))
+        require(NativeMembers.field(host, "mAddress").type == String::class.java)
+        require(NativeMembers.field(host, "mCurrentDeviceId").type == String::class.java)
+        NativeMembers.method(host, "getResourceUri", String::class.java, String::class.java)
+        NativeMembers.method(host, "invokeStatusBar", Context::class.java, String::class.java, Bundle::class.java)
+        NativeMembers.method(host, "isTablet")
+        @SuppressLint("DiscouragedApi")
+        val whiteId = context.resources.getIdentifier("miui_notification_white", "color", context.packageName)
+        @SuppressLint("DiscouragedApi")
+        val redId = context.resources.getIdentifier("miui_notification_red", "color", context.packageName)
+        require(whiteId != 0 && redId != 0)
+        legacyHint(dex, loader)
+        true
+    }.getOrDefault(false)
 
     private fun legacyHint(dex: DexKitBridge, loader: ClassLoader): NativeHintSource.LegacyXiaomi {
         val predicate = dex.findMethod {
@@ -89,9 +134,7 @@ internal object NativeHostResolver {
             (listOf(predicate) + accessors).distinctBy(MethodData::descriptor).map { it.reflected(loader) })
     }
 
-    private fun verifyOwnershipReaders(dex: DexKitBridge, legacyVerified: Boolean) {
-        // Validate actual identity readers, not a permission-filtered Binder call. Both formats
-        // read the same stores; absence only authorizes display after this proof succeeds.
+    private fun verifyXiaomiRegistrationReader(dex: DexKitBridge) {
         dex.findMethod {
             matcher {
                 declaredClass = HEADSET_SERVICE
@@ -101,8 +144,14 @@ internal object NativeHostResolver {
                     "DeviceIdCached", "HEADSET_DEVICE_ID_INFO", "saved")
             }
         }.singleNativeContract("Xiaomi registration reader")
-        // This audited host has only the Xiaomi registration schema. A missing Apple reader in
-        // any other build remains a failure; it can never silently authorize a device.
+    }
+
+    private fun verifyOwnershipReaders(dex: DexKitBridge, legacyVerified: Boolean) {
+        // Validate actual identity readers, not a permission-filtered Binder call. Both formats
+        // read the same stores; absence only authorizes display after this proof succeeds.
+        verifyXiaomiRegistrationReader(dex)
+        // Audited legacy hosts have only the Xiaomi registration schema. A missing Apple reader in
+        // any unverified build remains a failure; it can never silently authorize a device.
         if (legacyVerified) return
         dex.findMethod {
             matcher {

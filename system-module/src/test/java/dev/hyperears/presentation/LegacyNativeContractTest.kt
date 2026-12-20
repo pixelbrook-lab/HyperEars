@@ -8,11 +8,20 @@ import org.junit.Test
 class LegacyNativeContractTest {
     @Test
     fun missingAppleReaderIsAnExceptionOnlyForTheAuditedHost() {
-        val hash = LegacyNativeHostContract.HOST_SHA256
-        assertTrue(LegacyNativeHostContract.isVerified(35, 35, hash))
-        assertFalse(LegacyNativeHostContract.isVerified(36, 35, hash))
-        assertFalse(LegacyNativeHostContract.isVerified(35, 36, hash))
+        val hash35 = LegacyNativeHostContract.HOST_SHA256
+        val hash36 = LegacyNativeHostContract.HOST_SHA256_OS3_SDK36
+        assertTrue(LegacyNativeHostContract.isVerified(35, 35, hash35))
+        assertTrue(LegacyNativeHostContract.isVerified(36, 36, hash36))
+        assertTrue(LegacyNativeHostContract.isVerified(36, 36, hash36.uppercase()))
+        assertTrue(LegacyNativeHostContract.isCandidateVersion(35, 35))
+        assertTrue(LegacyNativeHostContract.isCandidateVersion(36, 36))
+        assertFalse(LegacyNativeHostContract.isCandidateVersion(37, 37))
+        assertFalse(LegacyNativeHostContract.isVerified(36, 35, hash35))
+        assertFalse(LegacyNativeHostContract.isVerified(35, 36, hash35))
+        assertFalse(LegacyNativeHostContract.isVerified(35, 35, hash36))
+        assertFalse(LegacyNativeHostContract.isVerified(36, 36, hash35))
         assertFalse(LegacyNativeHostContract.isVerified(35, 35, "0".repeat(64)))
+        assertFalse(LegacyNativeHostContract.isVerified(36, 36, "0".repeat(64)))
         assertFalse(LegacyNativeHostContract.isVerified(35, 35, ""))
     }
 

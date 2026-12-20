@@ -1,5 +1,6 @@
 package dev.hyperears.hook
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.os.Handler
@@ -36,5 +37,24 @@ internal class XiaomiBluetoothProcessHook : HookContext() {
                 bridge.packageName = packageName
             })
         runtime?.pluginReady(app.classLoader)
+        preloadQigsawFeatureIfNeeded(app.classLoader)
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun preloadQigsawFeatureIfNeeded(loader: ClassLoader) {
+        val alreadyLoaded = runCatching {
+            Class.forName("com.android.bluetooth.ble.app.fastconnect.MiuiFastConnectController", false, loader)
+        }.isSuccess || runCatching {
+            Class.forName("com.android.bluetooth.ble.app.fastconnect.MiuiAirPodsFastConnectController", false, loader)
+        }.isSuccess
+        if (alreadyLoaded) return
+        runCatching {
+            Class.forName("com.iqiyi.android.qigsaw.core.Qigsaw", false, loader)
+                .getMethod("preloadInstalledSplits", Collection::class.java)
+                .invoke(null, listOf("preloadedFeature"))
+        }.onSuccess {
+            runtime?.pluginReady(loader)
+            main.postDelayed({ runtime?.pluginReady(loader) }, 200L)
+        }
     }
 }

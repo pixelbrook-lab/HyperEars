@@ -322,7 +322,12 @@ object ModuleContract {
     }
 
     fun Intent.readState(): EarbudState? {
-        if (action != ACTION_STATE_CHANGED || !hasExtra(EXTRA_REVISION)) return null
+        if (action != ACTION_STATE_CHANGED) return null
+        return readStatePayload()
+    }
+
+    fun Intent.readStatePayload(): EarbudState? {
+        if (!hasExtra(EXTRA_REVISION)) return null
         val features = getStringExtra(EXTRA_FEATURE_STATE_ENVELOPE)
             ?.let(FeatureStateTransport::decode)
             ?: return null

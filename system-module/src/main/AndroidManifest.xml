@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <queries>
         <package android:name="com.android.bluetooth" />
@@ -78,6 +79,16 @@
             android:name=".presentation.BatteryReminderReceiver"
             android:exported="true"
             android:permission="android.permission.BLUETOOTH_PRIVILEGED" />
+
+        <receiver
+            android:name=".bridge.ExternalControllerRelayReceiver"
+            android:exported="true"
+            android:permission="android.permission.BLUETOOTH_CONNECT">
+            <intent-filter>
+                <action android:name="dev.hyperears.action.EXTERNAL_CONTROLLER_UPDATE" />
+                <action android:name="dev.hyperears.action.EXTERNAL_CONTROLLER_CLEAR" />
+            </intent-filter>
+        </receiver>
 
         <meta-data
             android:name="xposedmodule"

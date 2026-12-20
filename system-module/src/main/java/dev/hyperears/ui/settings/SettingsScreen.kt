@@ -135,6 +135,20 @@ fun SettingsScreen(
                         checked = settings.headsetDetailNotification,
                         onCheckedChange = { onSettingsChanged(settings.copy(headsetDetailNotification = it)) },
                     )
+                    PreferenceDivider()
+                    TogglePreference(
+                        title = "开盖近场弹窗",
+                        detail = "亮屏解锁时扫描已配对的耳机。收到可识别的开盖广播时提前显示电量，连接后刷新。扫描会增加耗电。",
+                        checked = settings.bleLidOpenPopup,
+                        onCheckedChange = { onSettingsChanged(settings.copy(bleLidOpenPopup = it)) },
+                    )
+                    PreferenceDivider()
+                    TogglePreference(
+                        title = "第三方控制器桥接",
+                        detail = "允许有蓝牙连接权限并共享身份的应用上报耳机状态、请求展示和接收控制指令。仅在使用可信控制器时开启。",
+                        checked = settings.externalControllerBridge,
+                        onCheckedChange = { onSettingsChanged(settings.copy(externalControllerBridge = it)) },
+                    )
                 }
             }
             item(key = "battery-header") {

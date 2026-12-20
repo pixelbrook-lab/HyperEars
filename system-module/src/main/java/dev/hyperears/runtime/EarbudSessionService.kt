@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import dev.hyperears.bridge.ModuleContract
+import dev.hyperears.bridge.ExternalControllerContract
 import dev.hyperears.bridge.SessionHistoryContract
 import dev.hyperears.bridge.StateBroadcaster
 import dev.hyperears.bridge.BroadcastIdentity
@@ -46,6 +47,10 @@ internal object EarbudSessionService {
         device: BluetoothDevice,
         identity: EarbudIdentity,
     ): Boolean = runtime?.connectionManager?.registerDevice(device, identity) == true
+
+    fun onClassicDisconnected(address: String) {
+        runtime?.connectionManager?.onClassicDisconnected(address)
+    }
 
     fun onPhysicalConnected(address: String) {
         runtime?.connectionManager?.onPhysicalConnected(address)
@@ -178,6 +183,13 @@ internal object EarbudSessionService {
                         connectionManager.confirmNativeAdmission(report.address, report.session, report.admission)
                     }
 
+                    NativePresentationContract.ACTION_POPUP_NOISE_CONTROL -> {
+                        if (!BroadcastIdentity.accepts(context, sentFromPackage, sentFromUid,
+                                ModuleContract.NATIVE_HEADSET_PACKAGE)) return
+                        val control = NativePresentationContract.readPopupNoiseControl(intent) ?: return
+                        connectionManager.applyPopupNoiseControl(control.address, control.mode, control.sessionToken)
+                    }
+
                     ModuleContract.ACTION_SYSTEM_OWNERSHIP_CLAIMED -> {
                         val address = with(ModuleContract) {
                             intent.readSystemOwnershipClaimAddress()
@@ -210,6 +222,29 @@ internal object EarbudSessionService {
             }
         }
 
+        private val externalBridgeReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (context == null || intent == null) return
+                runCatching {
+                    val pkg = sentFromPackage ?: return
+                    if (!BroadcastIdentity.accepts(context, pkg, sentFromUid, pkg)) return
+                    val owner = ExternalControllerContract.controllerIdentity(intent, pkg) ?: return
+                    when (intent.action) {
+                        ExternalControllerContract.ACTION_UPDATE -> {
+                            val update = ExternalControllerContract.readUpdate(intent, owner) ?: return
+                            connectionManager.applyExternalControllerUpdate(update)
+                        }
+                        ExternalControllerContract.ACTION_CLEAR -> {
+                            val address = ExternalControllerContract.readClearAddress(intent) ?: return
+                            connectionManager.clearExternalController(address, owner)
+                        }
+                    }
+                }.onFailure {
+                    ModuleLog.debug(COMPONENT, "ignored invalid external controller message")
+                }
+            }
+        }
+
         init {
             val filter = IntentFilter().apply {
                 addAction(ModuleContract.ACTION_REQUEST_STATE)
@@ -218,11 +253,23 @@ internal object EarbudSessionService {
                 addAction(ModuleContract.ACTION_CONTROL_APP_REGISTER)
                 addAction(ModuleContract.ACTION_SYSTEM_OWNERSHIP_CLAIMED)
                 addAction(NativePresentationContract.ACTION_ADMISSION)
+                addAction(NativePresentationContract.ACTION_POPUP_NOISE_CONTROL)
                 addAction(BluetoothSystemBattery.ACTION_LEVEL_CHANGED)
             }
             context.registerReceiver(
                 receiver,
                 filter,
+                Context.RECEIVER_EXPORTED,
+            )
+            val externalFilter = IntentFilter().apply {
+                addAction(ExternalControllerContract.ACTION_UPDATE)
+                addAction(ExternalControllerContract.ACTION_CLEAR)
+            }
+            context.registerReceiver(
+                externalBridgeReceiver,
+                externalFilter,
+                "android.permission.BLUETOOTH_CONNECT",
+                null,
                 Context.RECEIVER_EXPORTED,
             )
             controlAppPresence.requestAnnouncements()
@@ -237,11 +284,16 @@ internal object EarbudSessionService {
                 .onFailure {
                     ModuleLog.debug(COMPONENT, "control receiver already unregistered")
                 }
+            runCatching { context.unregisterReceiver(externalBridgeReceiver) }
+                .onFailure {
+                    ModuleLog.debug(COMPONENT, "external bridge receiver already unregistered")
+                }
         }
 
         private fun applySettings(settings: ModuleSettings) {
             connectionManager.setModulePaused(settings.modulePaused)
             connectionManager.updateExternalControlEnabled(settings.yieldToVendorControlApp)
+            connectionManager.updateExternalBridgeEnabled(settings.externalControllerBridge)
             connectionManager.updateAdapterSelection(settings.disabledAdapterIds, settings.forcedAdapterIds)
             connectionManager.updateBatteryPresentation(settings.batteryPresentation)
         }

@@ -303,6 +303,9 @@ sealed interface ProtocolEvent {
         val observedBattery: EarbudBattery? = (state as? BatteryFeatureState)?.battery,
     ) : ProtocolEvent
 
+    /** Physical charging-case lid transitioned from closed (`0x00`) to open while connected. */
+    data object CaseLidOpened : ProtocolEvent
+
     data class UnknownFrame(
         val version: Int,
         val vendor: Int,
@@ -620,6 +623,8 @@ data class AdapterIoResult(
     val batteryObservations: List<EarbudBattery> = emptyList(),
     /** Protocol reports admitted by the Adapter, including values equal to an optimistic projection. */
     val acceptedFeatureReports: List<DeviceFeatureState> = emptyList(),
+    /** True when this read proves the physical charging-case lid just opened during an active session. */
+    val caseLidOpened: Boolean = false,
 )
 
 data class AdapterControlResult(

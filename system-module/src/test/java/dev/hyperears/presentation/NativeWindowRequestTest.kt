@@ -29,6 +29,88 @@ class NativeWindowRequestTest {
         assertNull(initial.forBinding(newest.copy(metadata = metadata.copy(admission = NativeAdmission.SYSTEM)), producer))
         assertNull(initial.forBinding(newest.copy(producer = binder()), producer))
     }
+
+    @Test
+    fun preConnectLidOpenTicketSeamlesslyPromotesToLiveBluetoothSession() {
+        val localProducer = binder()
+        val liveProducer = binder()
+        val preTicket = request(percent = null, revision = 0).copy(
+            session = "ble-lid-session",
+            producer = localProducer,
+            kind = NativeWindowKind.LEGACY_XIAOMI,
+            preConnect = true,
+        )
+        // Binding works before Bluetooth producer arrives or even after Bluetooth producer is registered.
+        assertSame(preTicket, preTicket.forBinding(null, liveProducer))
+
+        // Regression test: stale disconnected replay or transient UNKNOWN admission frame in `:ui`
+        // must NEVER kill a newly launched pre-connect lid-open popup!
+        val staleDisconnected = preTicket.copy(
+            state = preTicket.state.copy(lifecycle = DeviceLifecycle(systemProfile = SystemProfileState.DISCONNECTED)),
+            producer = liveProducer,
+            preConnect = false,
+        )
+        assertSame(preTicket, preTicket.forBinding(staleDisconnected, liveProducer))
+        assertSame(
+            preTicket,
+            preTicket.updated(staleDisconnected.state, "old-dead-session", staleDisconnected.metadata, liveProducer),
+        )
+
+        val transientUnknown = preTicket.copy(
+            metadata = metadata.copy(admission = NativeAdmission.UNKNOWN),
+            producer = liveProducer,
+            preConnect = false,
+        )
+        assertSame(preTicket, preTicket.forBinding(transientUnknown, liveProducer))
+        assertSame(
+            preTicket,
+            preTicket.updated(transientUnknown.state, "live-session-1", transientUnknown.metadata, liveProducer),
+        )
+
+        val liveConnection = NativePresentationMetadata(
+            HeadsetConnection("live-a2dp-connection", 500),
+            NativeAdmission.HYPEREARS,
+        )
+        val liveState = EarbudState(
+            adapter = StandardEarbudAdapter().snapshot().copy(batterySource = BatterySource.PRIVATE_PROTOCOL),
+            address = "02:00:00:00:00:01",
+            revision = 1,
+            lifecycle = DeviceLifecycle(systemProfile = SystemProfileState.CONNECTED),
+        ).withFeature(
+            BatteryFeatureState(
+                EarbudBattery(
+                    left = BatteryReading(95, false),
+                    right = BatteryReading(90, false),
+                    case = BatteryReading(80, true),
+                ),
+            ),
+        )
+        // Consecutive pre-connect frames keep preConnect=true so subsequent updates & timeout remain valid.
+        val secondPre = requireNotNull(
+            preTicket.updated(liveState, "ble-lid-session-2", liveConnection, localProducer, keepPreConnect = true),
+        )
+        assertEquals(true, secondPre.preConnect)
+        assertEquals(95, secondPre.state.battery.left.percent)
+
+        val promoted = requireNotNull(secondPre.updated(liveState.copy(revision = 2), "live-session-1", liveConnection, liveProducer))
+        assertEquals(false, promoted.preConnect)
+        assertEquals("live-session-1", promoted.session)
+        assertSame(liveProducer, promoted.producer)
+        assertEquals(95, promoted.state.battery.left.percent)
+        assertEquals(80, promoted.state.battery.case.percent)
+
+        // Once promoted, foreign producers or sessions are rejected as usual.
+        assertNull(promoted.updated(liveState.copy(revision = 2), "other-session", liveConnection, liveProducer))
+        // System ownership immediately invalidates a pre-connect ticket too.
+        assertNull(
+            preTicket.updated(
+                liveState,
+                "live-session-1",
+                liveConnection.copy(admission = NativeAdmission.SYSTEM),
+                liveProducer,
+            ),
+        )
+    }
     private val producer = binder()
     private val metadata =
         NativePresentationMetadata(

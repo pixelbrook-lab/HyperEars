@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.RelativeLayout
 import android.widget.TextView
+import dev.hyperears.integration.EarbudState
 import java.util.IdentityHashMap
 
 /** Native TWS content plus the native single-battery row, retained for the window's lifetime. */
@@ -23,6 +24,8 @@ internal class LegacyPopupBatteryLayout {
         newStyle: Boolean,
         icons: IntArray,
         singleLabel: String,
+        state: EarbudState? = null,
+        noiseControlBar: PopupNoiseControlBar? = null,
         drawable: (Int) -> Drawable?,
     ) {
         require(icons.size >= 7)
@@ -59,10 +62,24 @@ internal class LegacyPopupBatteryLayout {
             Content(ids, row, RelativeLayout.LayoutParams(headset.layoutParams as RelativeLayout.LayoutParams))
         }
         entry.single.visibility = if (p.singleBattery) View.VISIBLE else View.GONE
-        view<View>("textViewHeadsetBattery").visibility = if (p.singleBattery) View.GONE else View.VISIBLE
+        val earsBatteryView = view<View>("textViewHeadsetBattery")
+        earsBatteryView.visibility = if (p.singleBattery) View.GONE else View.VISIBLE
+        earsBatteryView.layoutParams?.let { lp ->
+            if (lp.height > 0) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                earsBatteryView.layoutParams = lp
+            }
+        }
         val caseVisibility = if (p.showCaseInPopup) View.VISIBLE else View.GONE
         view<View>("imageViewBoxLayout").visibility = caseVisibility
-        view<View>("textViewBoxBattery").visibility = caseVisibility
+        val boxBatteryView = view<View>("textViewBoxBattery")
+        boxBatteryView.visibility = caseVisibility
+        boxBatteryView.layoutParams?.let { lp ->
+            if (lp.height > 0) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                boxBatteryView.layoutParams = lp
+            }
+        }
         headset.layoutParams = RelativeLayout.LayoutParams(entry.headsetLayout).apply {
             if (!p.showCaseInPopup) {
                 listOf(RelativeLayout.LEFT_OF, RelativeLayout.RIGHT_OF, RelativeLayout.START_OF,
@@ -82,6 +99,14 @@ internal class LegacyPopupBatteryLayout {
         reading(p.left.percent, p.left.charging, "textViewHeadsetBatteryPercent", "imageViewHeadsetBattery", "imageViewHeadsetCharge")
         // The original single row's label is populated by its Controller, not by XML.
         view<TextView>("textViewHeadset").text = singleLabel
+        if (state != null && noiseControlBar != null) {
+            val anchorId = if (p.singleBattery) {
+                ids.getValue("headsetBatteryInfo")
+            } else {
+                ids.getValue("textViewHeadsetBattery")
+            }
+            noiseControlBar.apply(root, group, anchorId, state)
+        }
     }
 
     fun release(root: View?) { if (root != null) content.remove(root) }

@@ -36,6 +36,12 @@ object OppoWireCodec {
         val case: BatteryReading?,
     )
 
+    data class WearState(
+        val left: Int?,
+        val right: Int?,
+        val case: Int?,
+    )
+
     data class AncState(
         val primary: Int,
         val secondary: Int?,
@@ -112,6 +118,29 @@ object OppoWireCodec {
             }
         }
         return BatteryState(left = left, right = right, case = case)
+            .takeIf { it.left != null || it.right != null || it.case != null }
+    }
+
+    fun parseWearState(frame: Frame): WearState? {
+        if (frame.command != ACTIVE_REPORT || frame.payload.size < 4) return null
+        if (frame.payload[0].unsigned() != REPORT_WEAR) return null
+        val count = frame.payload[1].unsigned()
+        if (count !in 1..3 || frame.payload.size != 2 + count * 2) return null
+        val pairs = frame.payload
+
+        var left: Int? = null
+        var right: Int? = null
+        var case: Int? = null
+        for (offset in 2 until pairs.size step 2) {
+            val raw = pairs[offset + 1].unsigned()
+            when (pairs[offset].unsigned()) {
+                COMPONENT_LEFT -> if (left == null) left = raw else return null
+                COMPONENT_RIGHT -> if (right == null) right = raw else return null
+                COMPONENT_CASE -> if (case == null) case = raw else return null
+                else -> return null
+            }
+        }
+        return WearState(left = left, right = right, case = case)
             .takeIf { it.left != null || it.right != null || it.case != null }
     }
 
