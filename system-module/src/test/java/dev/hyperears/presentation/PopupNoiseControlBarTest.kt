@@ -127,4 +127,20 @@ class PopupNoiseControlBarTest {
             assertFalse(PopupNoiseControlBar.supportsPopupControls(EarbudState(adapter = adapter)))
         }
     }
+
+    @Test
+    fun free4SelectionStaysPendingUntilHardwareReplyOrTheQueueDeadline() {
+        val address = "02:00:00:12:34:56"
+        val supported = listOf(NoiseMode.ANC, NoiseMode.OFF)
+        PopupNoiseControlBar.rememberAuthoritativeMode(address, NoiseMode.OFF)
+        PopupNoiseControlBar.recordOptimisticSelection(address, NoiseMode.ANC, 100L, holdMs = 25_000L)
+        assertEquals(NoiseMode.ANC, PopupNoiseControlBar.effectiveSelectedMode(address, NoiseMode.OFF, supported, 24_000L))
+        assertEquals(NoiseMode.ANC, PopupNoiseControlBar.pendingMode(address))
+        assertEquals(NoiseMode.OFF, PopupNoiseControlBar.rememberedMode(address))
+        assertEquals(NoiseMode.OFF, PopupNoiseControlBar.effectiveSelectedMode(address, NoiseMode.OFF, supported, 25_100L))
+        assertNull(PopupNoiseControlBar.pendingMode(address))
+        PopupNoiseControlBar.recordOptimisticSelection(address, NoiseMode.ANC, 26_000L, holdMs = 25_000L)
+        PopupNoiseControlBar.rememberAuthoritativeMode(address, NoiseMode.ANC)
+        assertNull(PopupNoiseControlBar.pendingMode(address))
+    }
 }

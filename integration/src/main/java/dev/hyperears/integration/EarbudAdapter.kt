@@ -160,8 +160,10 @@ abstract class EarbudAdapter(
      */
     fun receive(bytes: ByteArray, route: String? = null): AdapterIoResult {
         val previousSnapshot = snapshot()
+        val wasPopupNoiseReady = protocolSession.popupNoiseReady
         val events = protocolSession.offer(bytes, route)
-        var changed = false
+        // A wear-only report can release a queued choice even when no feature value changed.
+        var changed = wasPopupNoiseReady != protocolSession.popupNoiseReady
         var handshake: HandshakeResult? = null
         val unknown = mutableListOf<ProtocolEvent.UnknownFrame>()
         val batteryObservations = mutableListOf<EarbudBattery>()

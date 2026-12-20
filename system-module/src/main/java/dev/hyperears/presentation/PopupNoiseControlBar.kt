@@ -33,6 +33,7 @@ internal class PopupNoiseControlBar(
         val container: LinearLayout,
         var modes: List<NoiseMode> = emptyList(),
         var reported: NoiseMode? = null,
+        var pending: NoiseMode? = null,
         var reset: Runnable? = null,
         val items: MutableList<TextView> = mutableListOf(),
     )
@@ -40,6 +41,7 @@ internal class PopupNoiseControlBar(
     private data class OptimisticSelection(
         val mode: NoiseMode,
         val selectedAtElapsedMs: Long,
+        val holdMs: Long,
     )
 
     private val attached = IdentityHashMap<View, AttachedBar>()
@@ -135,23 +137,29 @@ internal class PopupNoiseControlBar(
 
         bar.reported = state.noiseMode
         val activeMode = effectiveSelectedMode(address, bar.reported, modes)
+        bar.pending = pendingMode(address)
         renderSelection(context, bar, activeMode, dark)
+        val holdMs = if (state.adapter?.id == dev.hyperears.integration.OppoEncoFree4Adapter.ID) {
+            dev.hyperears.runtime.PopupNoiseQueue.TTL_MS
+        } else OPTIMISTIC_HOLD_MS
 
         bar.modes.forEachIndexed { index, mode ->
             val pill = bar.items[index]
             pill.setOnClickListener { view ->
                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                recordOptimisticSelection(address, mode)
+                recordOptimisticSelection(address, mode, holdMs = holdMs)
+                bar.pending = mode.takeUnless { it == bar.reported }
                 renderSelection(context, bar, mode, dark)
                 onSelectMode(root, address, mode)
                 bar.reset?.let(bar.container::removeCallbacks)
                 bar.reset = Runnable {
                     if (attached[root] === bar) {
                         val current = effectiveSelectedMode(address, bar.reported, bar.modes)
+                        bar.pending = pendingMode(address)
                         renderSelection(context, bar, current, dark)
                         bar.reset = null
                     }
-                }.also { bar.container.postDelayed(it, OPTIMISTIC_HOLD_MS + 1L) }
+                }.also { bar.container.postDelayed(it, holdMs + 1L) }
             }
         }
     }
@@ -174,7 +182,11 @@ internal class PopupNoiseControlBar(
         val inactiveTextColor = if (dark) 0xC8FFFFFF.toInt() else 0xBF1A1A1A.toInt()
         bar.modes.forEachIndexed { index, mode ->
             val pill = bar.items[index]
-            val isSelected = mode == selected
+            val waiting = mode == bar.pending
+            val isSelected = mode == (if (bar.pending != null) bar.reported else selected)
+            val label = modeLabel(mode)
+            pill.text = if (waiting) "$label…" else label
+            pill.contentDescription = if (waiting) "$label，等待耳机确认" else label
             pill.isSelected = isSelected
             if (isSelected) {
                 pill.setTextColor(Color.WHITE)
@@ -184,7 +196,7 @@ internal class PopupNoiseControlBar(
                     setColor(activeBgColor)
                 }
             } else {
-                pill.setTextColor(inactiveTextColor)
+                pill.setTextColor(if (waiting) activeBgColor else inactiveTextColor)
                 pill.background = null
             }
         }
@@ -219,10 +231,14 @@ internal class PopupNoiseControlBar(
             address: String,
             mode: NoiseMode,
             nowElapsedMs: Long = safeElapsedRealtime(),
+            holdMs: Long = OPTIMISTIC_HOLD_MS,
         ) {
             val key = address.uppercase(Locale.ROOT)
-            optimisticByAddress[key] = OptimisticSelection(mode, nowElapsedMs)
+            optimisticByAddress[key] = OptimisticSelection(mode, nowElapsedMs, holdMs)
         }
+
+        internal fun pendingMode(address: String): NoiseMode? =
+            optimisticByAddress[address.uppercase(Locale.ROOT)]?.mode
 
         fun forgetPending(address: String) {
             optimisticByAddress.remove(address.uppercase(Locale.ROOT))
@@ -247,7 +263,7 @@ internal class PopupNoiseControlBar(
                     rememberedModeByAddress[key] = reported
                     return reported.takeIf { it in supported }
                 }
-                if (nowElapsedMs - opt.selectedAtElapsedMs <= OPTIMISTIC_HOLD_MS && opt.mode in supported) {
+                if (nowElapsedMs - opt.selectedAtElapsedMs in 0 until opt.holdMs && opt.mode in supported) {
                     return opt.mode
                 }
                 optimisticByAddress.remove(key)

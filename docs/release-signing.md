@@ -14,7 +14,7 @@
 请下载同一条 Release 中的 APK 和同名 `.sha256` 文件。使用 Android SDK Build Tools 校验签名，使用 PowerShell 比对文件摘要。
 
 ```powershell
-$apk = '.\HyperEars-v4.1.0-custom.5.apk'
+$apk = '.\HyperEars-v4.1.0-custom.6.apk'
 apksigner verify --verbose --print-certs $apk
 Get-FileHash -Algorithm SHA256 -LiteralPath $apk
 Get-Content -LiteralPath "$apk.sha256"
@@ -30,7 +30,7 @@ Get-Content -LiteralPath "$apk.sha256"
 命令中的 APK 路径按实际位置调整。
 
 ```powershell
-$apk = '.\HyperEars-v4.1.0-custom.5.apk'
+$apk = '.\HyperEars-v4.1.0-custom.6.apk'
 .\tools\install-release.ps1 -ApkPath $apk -VerifyOnly
 adb devices
 .\tools\install-release.ps1 -ApkPath $apk -Serial '目标设备序列号'

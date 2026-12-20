@@ -28,16 +28,16 @@ Uninstalling an app deletes its local data. The optional [Windows installer](too
 - Adds a compatibility path for older Fast Connect interfaces on early HyperOS 3 builds, including selected Android 16 hosts.
 - Checks for recognized lid advertisements from paired devices while the screen is awake and unlocked. Scanning costs power and can be disabled.
   When device identity is uncertain, the popup waits for a connection. Holding the lid open does not repeatedly reopen a dismissed popup.
-- Handles a closed-to-open case report from OPPO Enco Free4 while it is still connected.
+- Detects a case reopening while one Enco Free4 earbud is worn and the other remains in the case. A burst of nearby advertisements can also trigger a provisional window when the exact paired address matches after a quiet interval.
 - Accepts a noise mode selection during the initial handshake on supported devices. The latest choice is kept for up to 25 seconds.
-  A selection does not confirm a hardware change.
+  Free4 waits for a wear report before sending the command. An ellipsis means the choice is pending confirmation.
 - Offers an optional [controller bridge](docs/controller-bridge.md), off by default. Controllers must hold Bluetooth Connect permission and share their Android sender identity.
 
 ## Verification and limitations
 
-The release was checked with unit tests, Android Lint, APK signature verification and an Android 15 emulator.
-The emulator covers the companion app, installation and settings. It cannot exercise HyperOS private interfaces or real earbud radio events.
-This release has no new physical-device measurement for lid-to-screen latency, noise control or battery drain.
+On a Xiaomi 17 Pro running early HyperOS 3, the tested Enco Free4 rejected mode commands while both buds were in the case.
+Once worn, the headset confirmed transparency and noise cancellation. See the [release notes](https://github.com/pixelbrook-lab/HyperEars/releases)
+for the tests performed on each build. Long-term scanning power consumption remains unmeasured.
 ROM and Bluetooth extension updates may change compatibility. The [device table](docs/compatibility.md) retains the upstream verification history.
 
 ## Build

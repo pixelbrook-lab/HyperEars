@@ -24,6 +24,7 @@ import dev.hyperears.hook.ModuleLog
 import dev.hyperears.hook.maskBluetoothAddress
 import dev.hyperears.integration.EarbudAdapterRegistry
 import dev.hyperears.integration.HeadsetFormFactor
+import dev.hyperears.integration.OppoEncoFree4Adapter
 import dev.hyperears.integration.PlatformReservedHeadsetPolicy
 import dev.hyperears.runtime.toEarbudIdentity
 import dev.hyperears.settings.HeadsetConnectionPresentation
@@ -46,6 +47,7 @@ internal class BleLidOpenDetector(
     private val handler = Handler(Looper.getMainLooper())
     private val hookedMethods = mutableSetOf<java.lang.reflect.Method>()
     private val bursts = BlePopupBursts(COOLDOWN_MS)
+    private val free4Wake = mutableMapOf<String, Free4WakeDetector>()
     private val cooldownUntilElapsed = mutableMapOf<String, Long>()
     private val disconnectedAtElapsed = mutableMapOf<String, Long>()
     private var activeScanner: BluetoothLeScanner? = null
@@ -70,6 +72,7 @@ internal class BleLidOpenDetector(
         }
 
         override fun onScanFailed(errorCode: Int) {
+            free4Wake.clear()
             activeScanMode = null
             activeScanner = null
             ModuleLog.debug(TAG, "interactive scan failed code=$errorCode")
@@ -175,6 +178,7 @@ internal class BleLidOpenDetector(
 
     fun onFastAclConnected(device: BluetoothDevice, source: String = "jni-acl") {
         if (!isFeatureEligible(settingsProvider())) return
+        free4Wake.remove(device.address.uppercase(Locale.ROOT))
         handleFastAclConnected(device, source)
         if (eligibleBondedCandidates(includeConnected = false).isEmpty()) {
             stopScan("all-candidates-connected")
@@ -188,6 +192,7 @@ internal class BleLidOpenDetector(
         disconnectedAtElapsed[addr] = now
         cooldownUntilElapsed.remove(addr)
         bursts.reset(addr)
+        free4Wake.remove(addr)
         handler.postDelayed(
             { scheduleScanIfEligible("post-disconnect-ready", highDuty = true) },
             DISCONNECT_QUIET_MS + 100L,
@@ -229,6 +234,7 @@ internal class BleLidOpenDetector(
                 ScanSettings.SCAN_MODE_BALANCED
             }
             if (activeScanMode == desiredMode) {
+                observeFree4Candidates(candidates)
                 if (highDuty) {
                     handler.removeCallbacks(downgradeScanRunnable)
                     handler.postDelayed(downgradeScanRunnable, HIGH_DUTY_BOOST_MS)
@@ -254,6 +260,7 @@ internal class BleLidOpenDetector(
                 scanner.startScan(filters, scanSettings, scanCallback)
                 activeScanner = scanner
                 activeScanMode = desiredMode
+                observeFree4Candidates(candidates)
                 handler.removeCallbacks(downgradeScanRunnable)
                 handler.removeCallbacks(refreshBalancedRunnable)
                 if (highDuty) {
@@ -270,7 +277,16 @@ internal class BleLidOpenDetector(
         }
     }
 
+    private fun observeFree4Candidates(candidates: List<BondedEarbudCandidate>) {
+        val free4 = candidates.filter { it.adapterId == OppoEncoFree4Adapter.ID }.map { it.address }
+        free4Wake.keys.retainAll(free4.toSet())
+        for (address in free4) {
+            free4Wake.getOrPut(address) { Free4WakeDetector(SystemClock.elapsedRealtime()) }
+        }
+    }
+
     private fun stopScan(reason: String) {
+        free4Wake.clear()
         handler.removeCallbacks(downgradeScanRunnable)
         handler.removeCallbacks(refreshBalancedRunnable)
         if (activeScanMode == null) return
@@ -311,7 +327,7 @@ internal class BleLidOpenDetector(
         val record = result.scanRecord ?: return false
         if (record.getServiceData(FAST_PAIR) != null) return true
         val vendor = record.getManufacturerSpecificData(OPPO_ID) ?: return false
-        return vendor.size == 5 || vendor.size == 13
+        return vendor.size == 5 || vendor.size == 13 || vendor.size == 16 || vendor.size == 20
     }
 
     private fun inspectScanResult(result: ScanResult, source: String) {
@@ -320,8 +336,17 @@ internal class BleLidOpenDetector(
         val bleAddress = runCatching { result.device?.address }.getOrNull() ?: return
         val fastPair = record.getServiceData(FAST_PAIR)
         val vendor = record.getManufacturerSpecificData(OPPO_ID)
+        val wake = if (vendor != null && fastPair == null && activeScanMode != null &&
+            (vendor.size == 16 || vendor.size == 20)) {
+            val sampleMs = result.timestampNanos / 1_000_000L
+            if (SystemClock.elapsedRealtime() - sampleMs !in 0L..750L) return
+            val address = bleAddress.uppercase(Locale.ROOT)
+            val detector = free4Wake[address] ?: return
+            if (!detector.observe(sampleMs, result.rssi, vendor.size, exactAddress = true)) return
+            true
+        } else false
         if (fastPair != null && BleEarbudAdvertisementParser.parseFastPairBattery(fastPair) == null) return
-        if (fastPair == null && (vendor == null || !BleEarbudAdvertisementParser.hasOppoBattery(vendor))) return
+        if (!wake && fastPair == null && (vendor == null || !BleEarbudAdvertisementParser.hasOppoBattery(vendor))) return
         if (!isScreenInteractiveAndUnlocked()) return
         val candidates = eligibleBondedCandidates(includeConnected = false)
         if (candidates.isEmpty()) return
@@ -332,7 +357,12 @@ internal class BleLidOpenDetector(
             serviceData = fastPair?.let { mapOf(BleEarbudAdvertisementParser.FAST_PAIR_SERVICE_UUID to it) }.orEmpty(),
             manufacturerData = vendor?.let { mapOf(OPPO_ID to it) }.orEmpty(),
         )
-        val match = BleEarbudAdvertisementParser.match(candidates, observation) ?: return
+        val match = if (wake) {
+            val verified = candidates.singleOrNull {
+                it.address.equals(bleAddress, ignoreCase = true) && it.adapterId == OppoEncoFree4Adapter.ID
+            } ?: return
+            LidOpenMatch(verified, battery = null, singleBattery = false, result.rssi, "free4-wake-burst")
+        } else BleEarbudAdvertisementParser.match(candidates, observation) ?: return
         val key = match.candidate.address.uppercase(Locale.ROOT)
         val now = SystemClock.elapsedRealtime()
         // Ignore trailing BLE frames emitted for ~3s right after putting earbuds back and closing the case.

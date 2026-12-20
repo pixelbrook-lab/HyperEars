@@ -168,3 +168,36 @@ internal class BlePopupBursts(private val silenceMs: Long) {
     fun submitted(address: String, now: Long) { shownAt[address] = now }
     fun reset(address: String) { shownAt.remove(address) }
 }
+
+/**
+ * Only used for paired Enco Free4 devices. A 16-byte manufacturer frame is not a
+ * battery reading. After a measured quiet interval, two distinct, nearby radio
+ * observations can request a provisional window. Periodic heartbeats are inert.
+ */
+internal class Free4WakeDetector(private val observingSince: Long) {
+    private var lastSeen: Long? = null
+    private var firstInBurst: Long? = null
+
+    fun observe(now: Long, rssi: Int, size: Int, exactAddress: Boolean): Boolean {
+        if (!exactAddress || now < observingSince) return false
+        val last = lastSeen ?: observingSince
+        if (now <= last) return false
+        lastSeen = now
+        if (rssi !in -70..-1 || size != 16) {
+            firstInBurst = null
+            return false
+        }
+        if (now - last >= QUIET_MS) {
+            firstInBurst = now
+            return false
+        }
+        val first = firstInBurst ?: return false
+        if (now - first < 40L) return false
+        firstInBurst = null
+        return now - first <= 850L
+    }
+
+    private companion object {
+        const val QUIET_MS = 3_500L
+    }
+}

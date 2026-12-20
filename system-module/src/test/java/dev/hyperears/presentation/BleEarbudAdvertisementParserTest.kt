@@ -179,4 +179,28 @@ class BleEarbudAdvertisementParserTest {
         gate.reset("a")
         assertFalse(gate.isRepeat("a", 33_001))
     }
+
+    @Test
+    fun free4WakeRequiresQuietAndTwoDifferentStrongMatchingSamples() {
+        val wake = Free4WakeDetector(observingSince = 100)
+        assertFalse(wake.observe(3_700, -45, 16, true))
+        assertFalse(wake.observe(3_700, -45, 16, true))
+        assertFalse(wake.observe(3_710, -45, 16, true))
+        assertFalse(wake.observe(3_740, -45, 16, false))
+        assertTrue(wake.observe(3_800, -45, 16, true))
+        for (now in 3_900L..28_900L step 100L) assertFalse(wake.observe(now, -50, 16, true))
+    }
+
+    @Test
+    fun startupHeartbeatAndConnectedTwentyByteFramesNeverOpenFree4Window() {
+        val wake = Free4WakeDetector(0)
+        for (now in 100L..20_000L step 100L) assertFalse(wake.observe(now, -41, 16, true))
+        assertFalse(wake.observe(25_000, -41, 20, true))
+        assertFalse(wake.observe(25_100, -41, 16, true))
+        assertFalse(wake.observe(30_000, -78, 16, true))
+        assertFalse(wake.observe(30_100, -41, 16, true))
+        assertFalse(wake.observe(35_000, -40, 16, true))
+        assertFalse(wake.observe(36_200, -40, 16, true))
+        assertFalse(wake.observe(36_260, -40, 16, true))
+    }
 }

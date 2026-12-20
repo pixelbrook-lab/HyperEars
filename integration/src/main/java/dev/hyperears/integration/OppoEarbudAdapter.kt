@@ -133,7 +133,25 @@ private class OppoProtocolSession(
     private var handshakePublished = false
     private var battery = EarbudBattery()
     private var pendingNotificationRegistration: ByteArray? = null
-    private var lastCaseWearState: Int? = null
+    @Volatile private var lastWear: OppoWireCodec.WearState? = null
+
+    override val popupNoiseReady: Boolean
+        get() {
+            if (!reportCaseLid) return true
+            val wear = lastWear ?: return false
+            return wear.left == WORN || wear.right == WORN
+        }
+
+    private fun isLidOpenEdge(before: OppoWireCodec.WearState?, after: OppoWireCodec.WearState): Boolean {
+        if (before == null || after.case != IN_CASE) return false
+        if (before.case == HIDDEN) return true
+        if (before.case != IN_CASE) return false
+        // Free4 leaves the case component at 04 while one ear is worn. The ear in the box
+        // disappears (00) when closed and returns (04) on opening. Require a stable peer
+        // at 07, so inserting a worn bud or removing the other one cannot generate a popup.
+        return (before.left == HIDDEN && after.left == IN_CASE && before.right == WORN && after.right == WORN) ||
+            (before.right == HIDDEN && after.right == IN_CASE && before.left == WORN && after.left == WORN)
+    }
 
     override fun initialReadCommands(): List<ByteArray> = listOf(
         OppoWireCodec.queryNotificationSupport,
@@ -177,12 +195,9 @@ private class OppoProtocolSession(
                 OppoWireCodec.parseWearState(frame)?.let { wear ->
                     // Other OPO models may use the same component byte for a different purpose.
                     if (!reportCaseLid) return@buildList
-                    // Only an observed closed → open edge is meaningful. A partial battery
-                    // report may omit the case entirely, even while the lid stays open.
-                    wear.case?.let { value ->
-                        if (lastCaseWearState == 0 && value == 0x04) add(ProtocolEvent.CaseLidOpened)
-                        lastCaseWearState = value
-                    }
+                    val previous = lastWear
+                    if (isLidOpenEdge(previous, wear)) add(ProtocolEvent.CaseLidOpened)
+                    lastWear = wear
                     return@buildList
                 }
                 OppoWireCodec.parseBatteryState(frame)?.let { state ->
@@ -232,7 +247,7 @@ private class OppoProtocolSession(
         handshakePublished = false
         battery = EarbudBattery()
         pendingNotificationRegistration = null
-        lastCaseWearState = null
+        lastWear = null
     }
 
     private fun MutableList<ProtocolEvent>.publishHandshakeIfNeeded() {
@@ -266,6 +281,9 @@ private class OppoProtocolSession(
         (toInt() and 0xF0) == 0xF0
 
     private companion object {
+        const val HIDDEN = 0x00
+        const val IN_CASE = 0x04
+        const val WORN = 0x07
         const val OPPO_LOG_VENDOR = 0x4F50
         val ANC_INTENSITY_VALUES = setOf(0x10, 0x20, 0x40, 0x80)
         val OPPO_NOISE_MODES = setOf(

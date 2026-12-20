@@ -676,10 +676,17 @@ internal class EarbudConnectionManager(
             if (!record.state.connected || !record.session.adapter.supportsControl(
                     StandardControlRequest.SetNoiseMode(tap.mode),
                 )) return
+            if (!record.session.adapter.protocolSession.popupNoiseReady) {
+                if (expected == null) ModuleLog.debug(COMPONENT, "popup noise waiting for wear mode=${tap.mode}")
+                return
+            }
             pendingPopupNoiseModes.remove(key, tap)
             record.session to tap
         }
-        if (session.execute(StandardControlRequest.SetNoiseMode(pending.mode))) return
+        if (session.execute(StandardControlRequest.SetNoiseMode(pending.mode))) {
+            ModuleLog.debug(COMPONENT, "popup noise dispatched mode=${pending.mode}")
+            return
+        }
         synchronized(lifecycleLock) {
             if (closed || modulePaused || sessions[key]?.session !== session) return
             if (!pendingPopupNoiseModes.restoreIfEmpty(key, pending, SystemClock.elapsedRealtime())) return

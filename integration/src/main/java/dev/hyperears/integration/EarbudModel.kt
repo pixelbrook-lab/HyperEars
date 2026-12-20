@@ -662,6 +662,10 @@ value class MiLinkCardPresentationId(
  * between the common domain model and a vendor byte stream.
  */
 interface ProtocolSession {
+    /** Hardware can accept popup noise-mode requests now. The session manager still gates
+     * capability and ownership separately. An inactive wear sensor must never enable a mode. */
+    val popupNoiseReady: Boolean get() = true
+
     fun initialReadCommands(): List<ByteArray>
     fun encode(request: ControlRequest): List<ByteArray>
 
