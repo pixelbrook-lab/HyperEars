@@ -44,9 +44,10 @@ Uninstalling an app deletes its local data. The optional [Windows installer](too
 
 ## Verification and limitations
 
-In custom.6 tests on a Xiaomi 17 Pro running early HyperOS 3, the tested Enco Free4 rejected mode commands while both buds were in the case.
-Once worn, the headset confirmed transparency and noise cancellation. See the [release notes](https://github.com/pixelbrook-lab/HyperEars/releases)
-for the tests performed on each build. The new build still needs hardware checks for case reopening, controls and animation on older hosts. Long-term scanning power consumption remains unmeasured.
+[On-device checks for custom.7](docs/free4-custom7-verification.md) used a Xiaomi 17 Pro running early HyperOS 3 and OPPO Enco Free4.
+The case popup reopened with either earbud worn. An ANC selection made in the case took effect after insertion.
+The headset also confirmed transparency. We checked the legacy popup animation, separate battery levels and a manual Super Island preview.
+The observed reconnects used classic Bluetooth callbacks. Earlier BLE prompts and long-term power consumption still need separate testing.
 ROM and Bluetooth extension updates may change compatibility. The [device table](docs/compatibility.md) retains the upstream verification history.
 
 ## Build
