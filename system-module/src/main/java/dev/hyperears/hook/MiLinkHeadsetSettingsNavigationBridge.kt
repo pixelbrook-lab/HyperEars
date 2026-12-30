@@ -1,9 +1,14 @@
 package dev.hyperears.hook
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import dev.hyperears.bridge.ModuleRuntimeGate
+import dev.hyperears.presentation.NativeHostScan
 import java.lang.reflect.Method
 import java.util.concurrent.CompletableFuture
+import kotlin.concurrent.thread
 
 /**
  * Installs the semantic MiLink "more settings" bridge for the host version in use.
@@ -20,7 +25,11 @@ internal class MiLinkHeadsetSettingsNavigationBridge(
     private val openPreferredSettings: (address: String) -> Boolean,
 ) : HookContext() {
 
+    private var started = false
+
+    @Synchronized
     override fun install() {
+        if (started) return
         val serviceInfoClass = findClassOrNull(SERVICE_INFO_CLASS)
         if (serviceInfoClass == null) {
             ModuleLog.debug(COMPONENT, "CirculateServiceInfo unavailable")
@@ -48,16 +57,40 @@ internal class MiLinkHeadsetSettingsNavigationBridge(
             )?.let { NavigationMethod(OBFUSCATED_17_2_2_BRIDGE, it) }
 
             else -> null
-        } ?: findDexFallbackMethod(serviceInfoClass)
-
-        if (bridge == null) {
-            ModuleLog.debug(
-                COMPONENT,
-                "settings navigation bridge unavailable versionCode=$packageVersion",
-            )
+        }
+        if (bridge != null) {
+            installResolved(bridge, packageVersion)
+            started = true
             return
         }
+        val host = contextProvider() ?: return
+        val path = host.applicationInfo.sourceDir
+        val loader = appClassLoader
+        val main = Handler(Looper.getMainLooper())
+        started = true
+        // The native click remains installed until a unique candidate is ready.
+        thread(name = "HyperEars-settings-dex") {
+            val start = SystemClock.elapsedRealtime()
+            val found = runCatching {
+                NativeHostScan(host, loader).use { scan ->
+                    MiLinkHeadsetSettingsDexResolver.resolve(scan, serviceInfoClass)
+                }
+            }
+            val elapsed = SystemClock.elapsedRealtime() - start
+            main.post {
+                if (contextProvider() !== host || appClassLoader !== loader ||
+                    host.applicationInfo.sourceDir != path || packageVersionCode() != packageVersion) return@post
+                found.onSuccess { resolution ->
+                    ModuleLog.debug(COMPONENT) { "settings navigation DEX result=${resolution.detail} ms=$elapsed" }
+                    runCatching {
+                        installResolved(NavigationMethod(DEX_FINGERPRINT_BRIDGE, resolution.method), packageVersion)
+                    }.onFailure { ModuleLog.warn(COMPONENT, "settings fallback install failed", it) }
+                }.onFailure { ModuleLog.warn(COMPONENT, "settings fallback resolution failed", it) }
+            }
+        }
+    }
 
+    private fun installResolved(bridge: NavigationMethod, packageVersion: Long?) {
         hookBefore(bridge.method) {
             if (ModuleRuntimeGate.paused) return@hookBefore
             val serviceInfo = args.singleOrNull() ?: return@hookBefore
@@ -89,35 +122,11 @@ internal class MiLinkHeadsetSettingsNavigationBridge(
         className: String,
         methodName: String,
         serviceInfoClass: Class<*>,
-    ): Method? = findClassOrNull(className)
-        ?.declaredMethods
-        ?.singleOrNull { candidate ->
-            candidate.name == methodName &&
-                candidate.parameterTypes.contentEquals(arrayOf(serviceInfoClass)) &&
-                CompletableFuture::class.java.isAssignableFrom(candidate.returnType)
-        }
-        ?.apply { isAccessible = true }
-
-    private fun findDexFallbackMethod(serviceInfoClass: Class<*>): NavigationMethod? {
-        val apkPath = contextProvider()?.applicationInfo?.sourceDir
-        if (apkPath.isNullOrBlank()) {
-            ModuleLog.debug(COMPONENT, "settings navigation DEX source unavailable")
-            return null
-        }
-        val resolution = MiLinkHeadsetSettingsDexResolver.resolve(
-            apkPath = apkPath,
-            appClassLoader = appClassLoader,
-            serviceInfoClass = serviceInfoClass,
-        )
-        ModuleLog.debug(
-            COMPONENT,
-            "settings navigation DEX fallback result=${resolution.detail}",
-        )
-        return resolution.method?.let { method ->
-            method.isAccessible = true
-            NavigationMethod(DEX_FINGERPRINT_BRIDGE, method)
-        }
-    }
+    ): Method? = runCatching {
+        findClassOrNull(className)?.getDeclaredMethod(methodName, serviceInfoClass)
+            ?.takeIf { MiLinkHeadsetSettingsDexResolver.isController(it, serviceInfoClass) }
+            ?.apply { isAccessible = true }
+    }.getOrNull()
 
     private data class NavigationMethod(
         val name: String,

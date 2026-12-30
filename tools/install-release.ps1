@@ -29,8 +29,15 @@ if (-not $BuildTools) {
 if (-not $BuildTools) { throw 'Android SDK Build Tools not found.' }
 $signer = Join-Path $BuildTools 'apksigner.bat'
 $aapt = Join-Path $BuildTools 'aapt2.exe'
-$report = & $signer verify --print-certs $apk
-if ($LASTEXITCODE -ne 0 -or $report -notcontains "Signer #1 certificate SHA-256 digest: $expectedSigner") {
+$report = & $signer verify --verbose --print-certs $apk
+$verified = $LASTEXITCODE -eq 0
+$digests = @($report | ForEach-Object {
+    if ($_ -match '^(?:Signer #\d+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([a-f0-9]{64})$') {
+        $Matches[1]
+    }
+} | Sort-Object -Unique)
+if (-not $verified -or $report -notcontains 'Number of signers: 1' -or
+    $digests.Count -ne 1 -or $digests[0] -ne $expectedSigner) {
     throw 'APK signature mismatch. Use the signed pixelbrook-lab/HyperEars release.'
 }
 $manifest = & $aapt dump badging $apk

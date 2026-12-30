@@ -15,6 +15,20 @@ class NativePresentationModelTest {
     ).withFeature(BatteryFeatureState(battery))
 
     @Test
+    fun visualOverrideDoesNotChangeTheBatteryLayout() {
+        val state = state(EarbudBattery.fromAggregate(60))
+        val preferences = dev.hyperears.settings.DevicePreferences(
+            shapeOverride = HeadsetShape.NECKBAND,
+            finish = dev.hyperears.settings.HeadsetFinish.Preset.BLUE,
+        )
+        val settings = dev.hyperears.settings.ModuleSettings(devices = mapOf(state.address!! to preferences))
+        val original = requireNotNull(NativeHeadsetProjection.from(state))
+        val actual = requireNotNull(NativeHeadsetProjection.from(state, settings))
+        assertEquals("single_battery_earphone", actual.singleBatteryHintArtwork)
+        assertEquals(original.copy(artwork = HeadsetShape.NECKBAND.artwork, finish = preferences.finish), actual)
+    }
+
+    @Test
     fun aggregateNeverBecomesTwoIndependentBatteryReadings() {
         for (privateBattery in listOf(false, true)) {
             val p = requireNotNull(NativeHeadsetProjection.from(state(EarbudBattery.fromAggregate(30), privateBattery)))
@@ -67,7 +81,11 @@ class NativePresentationModelTest {
             assertNull(adapter.id, projection.right.percent)
             assertNull(adapter.id, projection.chargingCase.percent)
             assertEquals(adapter.id,
-                if (adapter.formFactor == HeadsetFormFactor.TWS) "earphone" else "single_battery_head",
+                when (HeadsetShape.fromArtwork(adapter.artwork.headset)) {
+                    HeadsetShape.NECKBAND -> "single_battery_earphone"
+                    HeadsetShape.OVER_EAR -> "single_battery_head"
+                    else -> "earphone"
+                },
                 projection.singleBatteryHintArtwork)
         }
     }
@@ -205,10 +223,12 @@ class NativePresentationModelTest {
     }
 
     @Test
-    fun unrelatedNearbyDialogsAreNeverOurLock() {
-        assertFalse(isFastConnectDialog(null))
-        assertFalse(isFastConnectDialog("AnotherDeviceDialog"))
-        assertTrue(isFastConnectDialog("MiuiFastConnectActivity_Plugin"))
+    fun unrelatedEditsDoNotRestartHighDutyScanning() {
+        val initial = dev.hyperears.settings.ModuleSettings()
+        assertFalse(scanPolicyChanged(initial, initial.copy(diagnosticLogging = true, externalControllerBridge = true)))
+        assertTrue(scanPolicyChanged(initial, initial.copy(bleLidOpenPopup = false)))
+        assertTrue(scanPolicyChanged(initial, initial.copy(modulePaused = true)))
+        assertTrue(scanPolicyChanged(initial, initial.copy(disabledAdapterIds = setOf("oppo-enco-free4"))))
     }
 
     @Test

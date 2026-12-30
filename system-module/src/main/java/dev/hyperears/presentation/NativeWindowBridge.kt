@@ -15,16 +15,18 @@ import android.os.IBinder
 import android.os.IInterface
 import android.os.Looper
 import android.os.RemoteException
-import android.provider.Settings
 import android.view.View
+import androidx.core.graphics.drawable.toDrawable
 import dev.hyperears.bridge.ModuleContract
 import dev.hyperears.bridge.NativePresentationContract
 import dev.hyperears.hook.HookContext
 import dev.hyperears.hook.ModuleLog
 import dev.hyperears.hook.maskBluetoothAddress
-import dev.hyperears.integration.HeadsetArtwork
 import dev.hyperears.integration.EarbudState
 import dev.hyperears.integration.NoiseMode
+import dev.hyperears.integration.HeadsetArtwork
+import dev.hyperears.settings.HeadsetAppearance
+import dev.hyperears.settings.ModuleSettingsRuntime
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.IdentityHashMap
@@ -73,6 +75,8 @@ internal abstract class NativeWindowBridge(
         var bound = false
         var callback: Any? = null
         var navigation: ContentNavigation? = null
+        val entrance = ArtworkEntrance()
+        var displayedAppearance: HeadsetAppearance? = null
         lateinit var binder: Binder
         lateinit var death: IBinder.DeathRecipient
     }
@@ -101,7 +105,7 @@ internal abstract class NativeWindowBridge(
 
     protected open fun installInitializationHooks(init: Method) {
         hookBefore(init) { bindingFor(instance)?.let(::synchronizeModel) }
-        hookAfter(init) { bindingFor(instance)?.let(::updateArtwork) }
+        hookAfter(init) { bindingFor(instance)?.let { updateArtwork(it) } }
     }
 
     protected fun bindingFor(controller: Any?): Binding? = controllers[controller]
@@ -248,7 +252,7 @@ internal abstract class NativeWindowBridge(
     /**
      * Prevents stock `MiuiFastConnectActivity.onDestroy()` from executing `System.exit(0)` after
      * closing our display window, avoiding a new UI process and plugin load on the next request,
-     * and releases global dialog locks immediately in `onStop()` when finishing instead of waiting
+     * and releases only our own window receipt in `onStop()` when finishing instead of waiting
      * seconds for AMS idle `onDestroy()` scheduling.
      */
     @SuppressLint("PrivateApi")
@@ -262,7 +266,6 @@ internal abstract class NativeWindowBridge(
                 if (!activity.isFinishing) return@hookAfter
                 val binding = activities[activity] ?: return@hookAfter
                 if (!binding.active || binding.closedNotified) return@hookAfter
-                clearNativeDialogSettingsLock(binding)
                 notifyClosedOnce(binding)
             }
         }.onFailure { ModuleLog.debug(TAG, "optional activity onStop fast-unlock hook unavailable") }
@@ -270,8 +273,7 @@ internal abstract class NativeWindowBridge(
         runCatching {
             hookBefore(NativeMembers.method(activityType, "onDestroy")) {
                 val activity = instance as? Activity ?: return@hookBefore
-                val binding = activities[activity] ?: return@hookBefore
-                if (!binding.closedNotified) clearNativeDialogSettingsLock(binding)
+                if (activities[activity] == null) return@hookBefore
                 runCatching { NativeMembers.set(activity, "mBaseRunning", true) }
             }
         }.onFailure { ModuleLog.debug(TAG, "optional activity warm-process onDestroy hook unavailable") }
@@ -281,18 +283,6 @@ internal abstract class NativeWindowBridge(
         if (binding.closedNotified) return
         binding.closedNotified = true
         onClosed(binding.request.id)
-    }
-
-    private fun clearNativeDialogSettingsLock(binding: Binding) {
-        if (activities.values.any { it !== binding && it.active && !it.closedNotified }) return
-        runCatching {
-            val resolver = binding.activity.contentResolver
-            val owner = Settings.Global.getString(resolver, "miui_nearby_show_dialog")
-            if (isFastConnectDialog(owner)) {
-                Settings.Global.putLong(resolver, "fast_connect_show_dialog", 0L)
-                Settings.Global.putString(resolver, "miui_nearby_show_dialog", "")
-            }
-        }
     }
 
     private fun installContentNavigation(createDialog: Method) {
@@ -376,8 +366,13 @@ internal abstract class NativeWindowBridge(
                 val p = projection(binding)
                 // Keep the existing View, Dialog, animation state and close/navigation listeners.
                 synchronizeModel(binding)
-                if (previous.artwork != p.artwork || previous.form != p.form) updateArtwork(binding)
-                runCatching { publishBattery(binding) }.onFailure { close(binding, "native update failed") }
+                runCatching {
+                    val displayed = binding.displayedAppearance
+                    if (displayed?.artwork != p.artwork || displayed.finish != p.finish || previous.form != p.form) {
+                        updateArtwork(binding, p)
+                    }
+                    publishBattery(binding)
+                }.onFailure { close(binding, "native update failed") }
                 runCatching {
                     noiseControlBar.refreshIfAttached(NativeMembers.get(binding.controller, "mView") as? View, binding.state)
                 }
@@ -431,7 +426,7 @@ internal abstract class NativeWindowBridge(
         return binder
     }
 
-    protected fun projection(binding: Binding) = requireNotNull(NativeHeadsetProjection.from(binding.state))
+    protected fun projection(binding: Binding) = requireNotNull(NativeHeadsetProjection.from(binding.state, ModuleSettingsRuntime.current))
 
     protected fun initializeStaticResources(binding: Binding) {
         val owner = binding.controller
@@ -447,15 +442,22 @@ internal abstract class NativeWindowBridge(
             "", "", false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 800, false, false)
     }
 
-    protected fun updateArtwork(binding: Binding) {
-        val p = projection(binding)
+    protected fun updateArtwork(binding: Binding, p: NativeHeadsetProjection = projection(binding)) {
+        val chosen = p.artwork
         val defaults = HeadsetArtwork.defaultFor(p.form)
+        val appearance = HeadsetAppearance(chosen, p.finish)
+        val master = artwork.bitmap(chosen.headset, defaults.headset, p.finish)
+        binding.entrance.prepare(appearance, master)
         @Suppress("UNCHECKED_CAST")
         val icons = NativeMembers.get(binding.controller, "mHeadsetIconDrawable") as Array<Drawable?>
-        icons.indices.forEach { icons[it] = artwork.load(p.artwork.headset, defaults.headset) }
-        NativeMembers.set(binding.controller, "mHeadsetBoxIconDrawable",
-            artwork.load(p.artwork.chargingCase ?: HeadsetArtwork.EARBUDS.chargingCase!!,
-                HeadsetArtwork.EARBUDS.chargingCase!!))
+        // The controller owns separate bounds for each icon. Only the pixel buffer is shared.
+        icons.indices.forEach {
+            icons[it] = binding.entrance.wrap(master.toDrawable(binding.activity.resources))
+        }
+        // Some controllers validate this slot even when the box view is hidden.
+        val box = artwork.load(chosen.chargingCase ?: HeadsetArtwork.CASE, HeadsetArtwork.CASE, p.finish)
+        NativeMembers.set(binding.controller, "mHeadsetBoxIconDrawable", binding.entrance.wrap(box, chargingCase = true))
+        binding.displayedAppearance = appearance
     }
 
     protected fun charging(p: NativeHeadsetProjection): Int =
@@ -483,6 +485,7 @@ internal abstract class NativeWindowBridge(
     private fun release(binding: Binding) {
         if (!binding.active) return
         binding.active = false
+        binding.entrance.release()
         binding.navigation?.release()
         binding.navigation = null
         binding.callback = null

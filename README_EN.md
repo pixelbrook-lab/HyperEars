@@ -7,7 +7,16 @@ The popup shows separate left, right and case levels when the headset reports th
 off and transparency controls. Android handles pairing, calls and audio routing.
 
 This fork is maintained and signed by pixelbrook-lab. It builds on
-[silverpoetry/HyperEars 4.1.0](https://github.com/silverpoetry/HyperEars/tree/4b5ab1ae338885933827b7eae2a53928bb3df02e).
+[silverpoetry/HyperEars 5.200.0](https://github.com/silverpoetry/HyperEars/tree/v5.200.0).
+
+## What changed in 5.200.0-custom.7
+
+Choose a finish for each headset from the dashboard. Compatible popups, Super Island and MiLink use [shared artwork](docs/headset-artwork.md).
+The [model directory](docs/models.md) lists capabilities, evidence and contributor credits. GitHub avatars are off by default.
+Connection prompts now check the selected headset. A reconnect invalidates old data, vendor handoff cancels pending writes and local edits survive failed framework synchronization.
+
+This fork checks its own stable releases. Download preview builds from [Releases](https://github.com/pixelbrook-lab/HyperEars/releases).
+You can update custom.5 and custom.6 in place. Check Bluetooth permission, autostart and module scopes after updating.
 
 ## Install
 
@@ -17,7 +26,7 @@ Pair your headset through Android before enabling the module.
 1. Download the APK and matching `.sha256` from this fork. Check the [certificate fingerprint](docs/release-signing.md).
 2. Enable the module for `com.android.bluetooth` and `com.milink.service`. Add `com.xiaomi.bluetooth` for native popups, Super Island and headset battery notifications.
 3. Reload the affected processes. Bluetooth connections will drop briefly. A full reboot can remove temporary root.
-4. Check the Bluetooth and MiLink responses in HyperEars. Choose **仅弹窗** to see the popup inside other apps. Smart mode uses Super Island there.
+4. Check the Bluetooth and MiLink responses in HyperEars. Choose **Popup only** to see the popup inside other apps. Smart mode uses Super Island there.
 
 The package name is `dev.hyperears`. Upstream builds and earlier locally signed builds use different keys.
 They cannot be installed alongside this fork or updated in place. Record your settings and scopes before deciding to migrate.
@@ -35,14 +44,14 @@ Uninstalling an app deletes its local data. The optional [Windows installer](too
 
 ## Verification and limitations
 
-On a Xiaomi 17 Pro running early HyperOS 3, the tested Enco Free4 rejected mode commands while both buds were in the case.
+In custom.6 tests on a Xiaomi 17 Pro running early HyperOS 3, the tested Enco Free4 rejected mode commands while both buds were in the case.
 Once worn, the headset confirmed transparency and noise cancellation. See the [release notes](https://github.com/pixelbrook-lab/HyperEars/releases)
-for the tests performed on each build. Long-term scanning power consumption remains unmeasured.
+for the tests performed on each build. The new build still needs hardware checks for case reopening, controls and animation on older hosts. Long-term scanning power consumption remains unmeasured.
 ROM and Bluetooth extension updates may change compatibility. The [device table](docs/compatibility.md) retains the upstream verification history.
 
 ## Build
 
-Use JDK 17 and Android SDK Platform 37.2.
+Use JDK 21 and Android SDK Platform 37.2.
 
 ```sh
 ./gradlew --no-daemon testDebugUnitTest :protocol-test:assembleDebug :system-module:lintRelease :system-module:assembleRelease

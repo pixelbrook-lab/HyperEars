@@ -27,11 +27,11 @@ jobs:
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -71,7 +71,12 @@ jobs:
           test -f "$source_apk"
           apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$apksigner"
-          "$apksigner" verify --verbose --print-certs "$source_apk"
+          verification="$("$apksigner" verify --verbose --print-certs "$source_apk")"
+          printf '%s\n' "$verification"
+          expected="1cd14de0be0345df8d54b0c1bda3562c4328cbd7b229729ead524714be921ea4"
+          grep -Fxq 'Number of signers: 1' <<< "$verification"
+          digests="$(awk '/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: / {print $NF}' <<< "$verification" | sort -u)"
+          test "$digests" = "$expected"
           artifact="HyperEars-$GITHUB_REF_NAME.apk"
           cp "$source_apk" "$artifact"
           sha256sum "$artifact" > "$artifact.sha256"

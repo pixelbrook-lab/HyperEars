@@ -41,39 +41,13 @@ class FeatureStateTransportTest {
 
     @Test
     fun samsungSettingsStateRoundTripsAsAnAdapterOwnedFeature() {
-        val feature = SamsungBudsSettingsFeatureState(
-            equalizerEnabled = true, equalizerPreset = 2, touchpadLocked = false,
-            singleTapEnabled = true, doubleTapEnabled = true, tripleTapEnabled = true,
-            touchHoldEnabled = true, doubleTapCallEnabled = true, touchHoldCallEnabled = true,
-            touchHoldLeftAction = SamsungTouchAction.NOISE_CONTROL,
-            touchHoldRightAction = SamsungTouchAction.VOLUME,
-            ambientVolume = 3, voiceDetectEnabled = true,
-            noiseControlsWithOneEarbud = true, seamlessConnectionEnabled = true,
-            outsideDoubleTapEnabled = true, sidetoneEnabled = true,
-            extraHighAmbientEnabled = true,
-            extraHighAmbientSupported = true,
-            touchHoldActionsPending = true,
-            requestedLeftAction = SamsungTouchAction.VOICE_ASSISTANT,
-            requestedRightAction = SamsungTouchAction.NOISE_CONTROL,
-            touchHoldActionsTimedOut = true,
-            touchHoldLeftCycle = SamsungNoiseCycle.ANC_AMBIENT,
-            touchHoldRightCycle = SamsungNoiseCycle.ANC_OFF,
-            touchHoldCyclesPending = true,
-            requestedLeftCycle = SamsungNoiseCycle.ANC_OFF,
-            requestedRightCycle = SamsungNoiseCycle.AMBIENT_OFF,
-            touchHoldCyclesTimedOut = true,
-            voiceDetectSupported = true,
-        )
+        val feature = SamsungBudsSettingsFeatureState(false, true, true)
         val snapshot = DeviceFeatureSnapshot().update(feature)
 
         val encoded = FeatureStateTransport.encode(snapshot)
 
         assertTrue(encoded.contains("\"feature\":\"samsung.buds_settings\""))
         assertEquals(snapshot, FeatureStateTransport.decode(encoded))
-        val legacyEncoded = encoded.replace(",\"extraHighAmbientSupported\":true", "")
-        assertFalse(legacyEncoded.contains("extraHighAmbientSupported"))
-        assertEquals(feature.copy(extraHighAmbientSupported = false),
-            FeatureStateTransport.decode(legacyEncoded)?.get<SamsungBudsSettingsFeatureState>())
     }
 
     @Test
@@ -84,6 +58,18 @@ class FeatureStateTransportTest {
 
         assertEquals(1, snapshot.values.size)
         assertEquals(NoiseMode.OFF, snapshot.get<NoiseModeFeatureState>()?.mode)
+    }
+
+    @Test
+    fun mixedVersionSnapshotKeepsValidBatteryWithoutTrustingFutureControls() {
+        val state = DeviceFeatureSnapshot().update(BatteryFeatureState(EarbudBattery.fromAggregate(60)))
+        val encoded = FeatureStateTransport.encode(state)
+        fun withExtra(entry: String) = encoded.replace("\"values\":[", "\"values\":[$entry,")
+        val newer = withExtra("""{"feature":"vendor.new_ui","mode":"test"}""")
+        assertEquals(state, FeatureStateTransport.decode(newer))
+        assertNull(FeatureStateTransport.decode(newer.replace("\"schemaVersion\":1", "\"schemaVersion\":2")))
+        assertNull(FeatureStateTransport.decode(withExtra("""{"feature":"standard.noise_mode","mode":"invalid"}""")))
+        assertNull(FeatureStateTransport.decode(withExtra("""{"untyped":true}""")))
     }
 
     @Test

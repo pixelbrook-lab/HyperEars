@@ -1,19 +1,28 @@
-# HyperEars 定制版
+# HyperEars 澎湃 OS 耳机模块 · 定制版
 
 [下载 APK](https://github.com/pixelbrook-lab/HyperEars/releases/latest) · [安装与升级](docs/installation.md) · [耳机兼容性](docs/compatibility.md) · [更新记录](CHANGELOG.md) · [English](README_EN.md)
 
 HyperEars 让第三方蓝牙耳机在小米澎湃 OS 上使用系统连接弹窗、超级岛和融合设备中心。
 耳机支持分耳电量时，卡片分别显示左耳、右耳和充电盒的电量。支持降噪的型号还能直接在弹窗里切换模式。
 
-这个分支基于 [silverpoetry/HyperEars 4.1.0](https://github.com/silverpoetry/HyperEars/tree/4b5ab1ae338885933827b7eae2a53928bb3df02e)，
-主要改动集中在早期 HyperOS 3 蓝牙扩展、开盖识别和弹窗控制。首次配对、音频路由和通话仍由系统蓝牙负责。
+这个分支基于 [silverpoetry/HyperEars 5.200.0](https://github.com/silverpoetry/HyperEars/tree/v5.200.0)，
+为早期 HyperOS 3 快连界面和 OPPO Enco Free4 增加开盖识别、弹窗控制和入耳后执行。首次配对、音频路由和通话仍由系统蓝牙负责。
 
 > [!IMPORTANT]
 > 需要 Android 15 或以上的 Xiaomi HyperOS、Root 和支持 API 101 或以上的 LSPosed 兼容框架。
 > 本分支与上游使用相同包名 `dev.hyperears`，发布证书不同。上游版和早期本地签名版无法直接覆盖安装，也不能与本版共存。
 > 换签前请记录模块设置和作用域，详见[迁移说明](docs/installation.md#5-从开发测试包迁移)。
 
-## 这个分支改了什么
+## 5.200.0 定制版
+
+- 在首页点耳机图标更换配色。支持的系统弹窗、超级岛和融合设备中心会使用对应的[耳机外观](docs/headset-artwork.md)。图片按款式绘制，部分系统只显示静态图。
+- 在「关于 → 兼容性」按外形、品牌和功能筛选，点型号查看别名、控制能力、实测记录及贡献者。也可以直接查看[型号速查表](docs/models.md)。加载 GitHub 头像需要在设置中单独开启。
+- 连接时按当前耳机判断快连占用。重连后忽略旧通道的数据，厂商应用接管时停止待发命令。框架同步失败时保存本地修改，恢复后再同步。
+- 界面支持简体中文、繁体中文、英语、日语和韩语。切换「开盖近场弹窗」和「第三方控制器桥接」无需更换主题。
+
+**升级说明**  本仓库的 custom.5 和 custom.6 可同签名覆盖安装。安装后核对蓝牙权限、自启动、模块设置和作用域，再重新加载蓝牙、蓝牙扩展及 MiLink。应用内更新只检查本仓库的正式发布，预发布版请从 [Releases](https://github.com/pixelbrook-lab/HyperEars/releases) 手动下载。
+
+## 定制功能
 
 | 功能 | 工作方式 |
 | --- | --- |
@@ -47,8 +56,8 @@ Free4 的提前提示要求精确匹配配对地址，静默至少 3.5 秒后收
 ## 兼容性和反馈
 
 上游的[机型列表](docs/compatibility.md)分别标注实机验证、协议参考和标准回退。每款耳机能显示什么，取决于实际收到的协议数据。
-本分支重点适配小米 17 Pro 早期 HyperOS 3 和 OPPO Enco Free4。真机上这副耳机在盒内会拒绝模式切换，两只耳机戴好后可正常切换通透和降噪。
-具体版本的验证范围见 [Releases](https://github.com/pixelbrook-lab/HyperEars/releases)。ROM、耳机固件或蓝牙扩展更新后需要重新确认，长期扫描耗电仍待测量。
+本分支重点适配小米 17 Pro 早期 HyperOS 3 和 OPPO Enco Free4。此前在 custom.6 真机测试中，这副耳机在盒内会拒绝模式切换，两只耳机戴好后可正常切换通透和降噪。
+custom.7 的旧快连动画、开盖和降噪仍需同机复验。各版本的验证范围见 [Releases](https://github.com/pixelbrook-lab/HyperEars/releases)。ROM、耳机固件或蓝牙扩展更新后需要重新确认，长期扫描耗电仍待测量。
 
 遇到漏弹时，先检查系统快连开关、`com.xiaomi.bluetooth` 作用域和「连接时显示」。
 反馈时请写明手机型号、系统版本、耳机型号，以及当时是首次连接还是保持连接后重新开盖。
@@ -56,7 +65,7 @@ Free4 的提前提示要求精确匹配配对地址，静默至少 3.5 秒后收
 
 ## 从源码构建
 
-使用 JDK 17 和 Android SDK Platform 37.2。在 Windows 上执行以下命令。
+使用 JDK 21 和 Android SDK Platform 37.2。在 Windows 上执行以下命令。
 
 ```powershell
 .\gradlew.bat --no-daemon testDebugUnitTest :protocol-test:assembleDebug :system-module:lintRelease :system-module:assembleRelease

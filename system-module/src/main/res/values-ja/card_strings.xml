@@ -1,0 +1,14 @@
+<!-- MiLink reads these labels from the generated class-loader resources.
+     tools/validate-docs.mjs checks the cardText call sites. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="enhanced">強調</string>
+    <string name="game_mode">ゲームモード</string>
+    <string name="sound_effect">音質</string>
+    <string name="standard">標準</string>
+    <string name="standard_mode">標準モード</string>
+    <string name="swimming">水泳</string>
+    <string name="touch_controls">タッチ操作</string>
+    <string name="voice">ボーカル</string>
+    <string name="voice_detection">音声検出</string>
+    <string name="wind_noise_reduction">風切り音低減</string>
+</resources>

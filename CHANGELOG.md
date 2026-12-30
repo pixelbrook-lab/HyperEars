@@ -4,6 +4,98 @@
 
 ## [Unreleased]
 
+## [5.200.0-custom.7] - 2026-12-30
+
+- 合入上游 5.200.0，支持耳机配色、连接动画、型号筛选和五种界面语言。贡献者头像默认关闭。
+- 保留早期 Android 16 快连、Free4 单耳佩戴重开盖、连接前弹窗和 25 秒模式预选。弹窗等待界面回执，关闭时不改写全局快连标记。
+- 采用按设备判断的连接提示和会话隔离。无关设置变更不再重启高强度扫描，丢弃已停止扫描的迟到回调。
+- 开盖和桥接选项使用新版设置同步机制。沿用本仓库证书与更新源，可从 custom.5 和 custom.6 覆盖安装。
+- 本版仍需复验小米旧快连宿主、Free4 操作和扫描功耗。下列上游记录的机型实测范围归各自版本。
+
+## [5.200.0] - 2026-12-29
+
+在「关于 → 兼容性」里，按耳机外形、品牌和功能组合筛选，点开型号就能看到支持哪些电量显示和控制模式，以及这些功能的实测记录。
+
+### 查找耳机
+
+- 支持按图选择入耳式、半入耳式、头戴式、耳夹式等九种款式。品牌可以多选，功能可以叠加。例如，同时选中「降噪」和「游戏模式」，就能找到两项都支持的耳机。
+- 新增型号详情页，列出常用别名、型号编号、可用功能和验证情况。还能查看耳机连接后如何识别具体型号，以及识别失败时可以回退到哪些功能。
+
+### 查看适配来源
+
+- 新增贡献者名录。型号详情会分别列出原始适配作者、后续改进、抓包分析和实机反馈。同一人的多项贡献集中展示，点开可查看对应的 PR、Issue 或原始评论。
+- 「开源与许可」支持离线阅读许可全文和第三方声明，也可以跳转到项目源码和公开协议资料。外链交给独立的浏览器任务打开，方便返回继续查看。
+
+[型号速查与实测记录](https://github.com/silverpoetry/HyperEars/blob/main/docs/models.md) · [识别与回退说明](https://github.com/silverpoetry/HyperEars/blob/main/docs/compatibility.md) · [头像加载与隐私说明](https://github.com/silverpoetry/HyperEars/blob/main/PRIVACY.md)
+
+## [5.100.1] - 2026-12-29
+
+- 修复平板横屏、分屏等可用高度较小时，设备信息弹窗的「关闭」按钮被挤压的问题。查看配色、连接记录和融合设备中心记录时，也可以滚动正文并随时关闭弹窗。
+- Miuix 的噪声模式列表支持上下滚动，窗口较小时也能选到最后一项。
+
+感谢 [Ianzb](https://github.com/silverpoetry/HyperEars/issues/184) 提供平板截图。
+
+## [5.100.0] - 2026-12-26
+
+连接耳机后，点首页的耳机图标就能为它选色。新版本还带来了连接动画、QCY MeloBuds N20 适配，以及三星和索尼耳机的控制改进。
+
+### 耳机外观和连接动画
+
+- 首页会按型号显示耳机外形。点设备名左侧的耳机图标，可以从五种配色中选择，也可以自定义颜色。每副耳机单独记住你的选择。
+- 提供九种耳机外形，覆盖头戴、半入耳、耳夹、耳挂等款式。支持的桌面电量弹窗和超级岛会播放对应的转动动画，融合设备中心的列表和展开卡片也会显示所选配色。首次连接或刚换色时，系统可能先显示默认图。
+- 在「设置 → 调试 → 耳机外观预览」里可以试用不同款式和颜色。通用设备或手动指定适配器的耳机，还可以在「强制适配器」里更正显示款式。
+
+### 设备支持和修复
+
+- **QCY MeloBuds N20（HT20）** 支持左右耳电量、自适应降噪、关闭和通透。单耳入盒后，该侧电量暂时显示未知，取出后恢复。耳机未提供可用的盒电量。「更多设置」可以打开 QCY Audio，按需勾选其作用域后支持自动让出和恢复控制。
+- **Samsung Galaxy Buds** 保留触控总开关和支持机型上的语音检测。切换触控开关时保留原有的媒体和通话手势偏好，耳缘音量设置也不会被改写。单击、长按等手势分配请在 Galaxy Wearable 中调整。
+- **Sony WH-1000XM6** 修复部分固件在融合设备中心不显示噪声控制的问题。固件 3.x 已实测能读取环境声状态并显示三态选项，三个模式的实际切换效果仍待单独复核。
+
+### 启动与存储
+
+- 蓝牙扩展和 MiLink 会复用已确认的系统接口，减少进程重启时的重复扫描。融合设备中心在后台准备耳机图片，列表和展开卡片共用已处理的图片。
+- 不同颜色共用一份底图。超级岛动画在本机按需生成，最多保留三组款式与颜色。安装包从约 8.98 MB 减至 6.90 MB，缩小约 23%。
+
+### 使用说明
+
+- [耳机款式与配色](https://github.com/silverpoetry/HyperEars/blob/main/docs/headset-artwork.md)介绍选色、恢复默认和动画预览。[型号速查与实测记录](https://github.com/silverpoetry/HyperEars/blob/main/docs/models.md)可以查到各型号已核实的功能。
+- 覆盖安装后，请在 HyperEars 设置中重启蓝牙和 MiLink，或直接重启手机。连接弹窗、超级岛和电量通知需要在 LSPosed 勾选 `com.xiaomi.bluetooth`。详见[安装指南](https://github.com/silverpoetry/HyperEars/blob/main/docs/installation.md)和[问题排查](https://github.com/silverpoetry/HyperEars/blob/main/docs/troubleshooting.md)。
+
+感谢 [zhuozhi233](https://github.com/silverpoetry/HyperEars/pull/168) 贡献并复核 N20 适配，[1352154520](https://github.com/silverpoetry/HyperEars/pull/137) 提供三星卡片调整方案，[g1551004791](https://github.com/silverpoetry/HyperEars/pull/183) 贡献 WH-1000XM6 修复和实测数据。
+
+## [5.0.0] - 2026-12-24
+
+### 新增与改进
+
+- HyperEars 和融合设备中心的耳机卡片现支持简体中文、繁体中文、英语、日语和韩语。若系统提供「应用语言」选项，可为 HyperEars 单独选择语言。
+- 「关于 → 兼容性」支持按型号代码、别名和多语言关键词搜索耳机。搜索在后台进行，长列表按需加载。
+- 重新设计了页面转场和弹窗动画，优化了列表滚动，减少上下滑动时误切换标签页的情况。
+
+### 性能与连接
+
+- 重构耳机识别流程。启动时只读取各型号的适配资料，连接耳机时才创建匹配的适配器。收到重复的连接通知，或调整设置后匹配结果没变时，沿用当前适配器。
+- 连接提示和电量通知一起启用时，共用一份系统接口索引，减少系统蓝牙扩展启动时的重复扫描。
+- 厂商 App 接管耳机时，HyperEars 会取消尚未发出的控制指令。关闭「运行时退避」或暂停模块时，跳过对厂商 App 运行状态的查询。
+
+### 问题修复
+
+- 修复附近有其他设备时，连接耳机偶尔不弹窗或不显示超级岛的问题。
+- 耳机重连后，忽略旧连接返回的数据，避免覆盖当前状态。
+- 融合设备中心分别接收电量、降噪模式和连接状态。暂时读不到电量时，模式和连接状态仍能更新。
+- 修复 LSPosed 同步失败时，刚修改的设置可能丢失的问题。服务恢复后会自动同步最新设置。
+- 修复详细日志可能漏记首条未知指令的问题。导出日志时会区分「没有模块日志」和「读取失败」，方便排查故障。
+
+### 文档更新
+
+- 新增[耳机型号速查](https://github.com/silverpoetry/HyperEars/blob/main/docs/models.md)，与应用内的兼容性列表共用一份清单。可以按型号查看电量显示、可用模式和实测记录。
+- [安装指南](https://github.com/silverpoetry/HyperEars/blob/main/docs/installation.md)按功能列出需勾选的 LSPosed 作用域。[问题排查](https://github.com/silverpoetry/HyperEars/blob/main/docs/troubleshooting.md)可按“卡片不显示”“连接时不弹窗”等现象查找解决办法。
+
+### 升级提示
+
+覆盖安装后，请在 HyperEars 设置中重启蓝牙和 MiLink，或直接重启手机。使用连接弹窗、超级岛或电量通知时，请在 LSPosed 中勾选 `com.xiaomi.bluetooth`。
+
+感谢 [Doohee Kang](https://github.com/silverpoetry/HyperEars/pull/163) 贡献英文和韩文翻译。
+
 ## [4.1.0-custom.6] - 2026-12-20
 
 ### OPPO Enco Free4
@@ -1172,7 +1264,11 @@ MOONDROP Pudding 实机适配；同时更新 Android、Kotlin 与 Gradle 构建�
 - Release 构建改用独立环境变量签名，不再使用 debug 证书。
 - 增加 CI、标签发布、APK 签名验证和 SHA-256 产物。
 
-[Unreleased]: https://github.com/silverpoetry/HyperEars/compare/v3.2.1...HEAD
+[Unreleased]: https://github.com/silverpoetry/HyperEars/compare/v5.100.0...HEAD
+[5.100.0]: https://github.com/silverpoetry/HyperEars/compare/v5.0.0...v5.100.0
+[5.0.0]: https://github.com/silverpoetry/HyperEars/compare/v4.1.0...v5.0.0
+[4.1.0]: https://github.com/silverpoetry/HyperEars/compare/v4.0.0...v4.1.0
+[4.0.0]: https://github.com/silverpoetry/HyperEars/compare/v3.5.0...v4.0.0
 [3.2.1]: https://github.com/silverpoetry/HyperEars/compare/v3.2.0...v3.2.1
 [2.3.1]: https://github.com/silverpoetry/HyperEars/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/silverpoetry/HyperEars/compare/v2.2.1...v2.3.0

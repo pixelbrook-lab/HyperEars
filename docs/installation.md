@@ -1,5 +1,10 @@
 # 安装、升级与卸载
 
+从本仓库的 custom.5 或 custom.6 更新到 [5.200.0 定制版](https://github.com/pixelbrook-lab/HyperEars/releases) 时，
+请核对 [APK 签名及文件摘要](release-signing.md)，直接覆盖安装。保留现有作用域和应用数据。
+更新后检查蓝牙权限、自启动及框架回执，重新加载蓝牙、蓝牙扩展和 MiLink。蓝牙会短暂断开。
+临时 Root 环境请先确认重启的影响。使用上游签名或早期本地签名的用户先看第 5 节。
+
 ## 1. 前置条件
 
 - Xiaomi HyperOS，Android 15（API 35）或更高版本；

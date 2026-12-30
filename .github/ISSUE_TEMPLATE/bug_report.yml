@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: HyperEars version
-      placeholder: v4.1.0-custom.6, pixelbrook-lab GitHub Release
+      placeholder: v5.200.0-custom.7, pixelbrook-lab GitHub Release
     validations:
       required: true
 

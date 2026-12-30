@@ -23,7 +23,7 @@ import dev.hyperears.integration.NoiseMode
 import dev.hyperears.integration.PlatformReservedHeadsetPolicy
 import dev.hyperears.integration.StandardControlRequest
 import dev.hyperears.integration.DeviceLifecycle
-import dev.hyperears.integration.EarbudAdapter
+import dev.hyperears.integration.AdapterSelection
 import dev.hyperears.integration.EarbudAdapterRegistry
 import dev.hyperears.integration.EarbudBattery
 import dev.hyperears.integration.EarbudIdentity
@@ -87,9 +87,9 @@ internal class EarbudConnectionManager(
     )
 
     private data class AdapterReconfiguration(
-        val device: BluetoothDevice,
-        val identity: EarbudIdentity,
-        val replacement: EarbudAdapter?,
+        val observed: ObservedDevice,
+        val policyRevision: Long,
+        val replacement: AdapterSelection?,
         val removal: Removal?,
     )
 
@@ -162,6 +162,7 @@ internal class EarbudConnectionManager(
     private val preConnectExpiry = mutableMapOf<String, Runnable>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var modulePaused = false
+    private var policyRevision = 0L
     private var disabledAdapterIds: Set<String> = emptySet()
     private var forcedAdapterIds: Map<String, String> = emptyMap()
     private var batterySettings = BatteryPresentationSettings()
@@ -180,9 +181,14 @@ internal class EarbudConnectionManager(
     }
 
     @SuppressLint("MissingPermission")
-    fun registerDevice(
+    fun registerDevice(device: BluetoothDevice, identity: EarbudIdentity): Boolean =
+        registerDevice(device, identity, null)
+
+    @SuppressLint("MissingPermission")
+    private fun registerDevice(
         device: BluetoothDevice,
         identity: EarbudIdentity,
+        change: AdapterReconfiguration?,
     ): Boolean {
         val name = identity.deviceName
         val address = runCatching { device.address }.getOrNull() ?: return false
@@ -197,12 +203,18 @@ internal class EarbudConnectionManager(
                 )
                 return false
             }
-            observedDevices[key] = ObservedDevice(device, identity)
-            val earbudAdapter = EarbudAdapterRegistry.forIntegration(
+            if (change == null) {
+                observedDevices[key] = ObservedDevice(device, identity)
+            } else if (policyRevision != change.policyRevision || observedDevices[key] !== change.observed) {
+                // A disconnect, reconnect or newer selection won while the old session closed.
+                return false
+            }
+            val choice = change?.replacement ?: EarbudAdapterRegistry.select(
                 identity, disabledAdapterIds, forcedAdapterIds[key],
             ) ?: return false
-            earbudAdapter.configureDisabledAdapterIds(disabledAdapterIds)
             sessions[key]?.let(Registration::Existing) ?: run {
+                val earbudAdapter = choice.create() ?: return false
+                earbudAdapter.configureDisabledAdapterIds(disabledAdapterIds)
                 val initialState = knownDevices[key]
                     ?.state
                     ?.copy(
@@ -391,6 +403,7 @@ internal class EarbudConnectionManager(
         val forced = forcedIds.mapKeys { normalizeAddress(it.key) }
         val changes = synchronized(lifecycleLock) {
             if (closed || (disabledAdapterIds == normalized && forcedAdapterIds == forced)) return
+            policyRevision++
             disabledAdapterIds = normalized
             forcedAdapterIds = forced
             if (modulePaused) return
@@ -399,7 +412,7 @@ internal class EarbudConnectionManager(
                 val key = normalizeAddress(observed.device.address)
                 val record = sessions[key]
                 record?.session?.updateDisabledAdapterIds(normalized)
-                val replacement = EarbudAdapterRegistry.forIntegration(
+                val replacement = EarbudAdapterRegistry.select(
                     identity = observed.identity,
                     disabledAdapterIds = normalized,
                     forcedAdapterId = forced[key],
@@ -413,8 +426,8 @@ internal class EarbudConnectionManager(
                         removeLocked(it.session.address).singleOrNull()
                     }
                     AdapterReconfiguration(
-                        device = observed.device,
-                        identity = observed.identity,
+                        observed = observed,
+                        policyRevision = policyRevision,
                         replacement = replacement,
                         removal = removal,
                     )
@@ -426,14 +439,12 @@ internal class EarbudConnectionManager(
         finishRemovals(changes.mapNotNull(AdapterReconfiguration::removal))
         changes.forEach { change ->
             ModuleLog.debug(COMPONENT) {
-                "adapter selection changed address=${maskBluetoothAddress(change.device.address)} " +
-                    "forced=${forced[normalizeAddress(change.device.address)]} " +
+                "adapter selection changed address=${maskBluetoothAddress(change.observed.device.address)} " +
+                    "forced=${forced[normalizeAddress(change.observed.device.address)]} " +
                     "candidate=${change.replacement?.id}"
             }
             change.replacement?.let {
-                // Re-read the policy under the registration lock; a newer setting may have
-                // arrived while the retired session was closing.
-                registerDevice(change.device, change.identity)
+                registerDevice(change.observed.device, change.observed.identity, change)
             }
         }
     }

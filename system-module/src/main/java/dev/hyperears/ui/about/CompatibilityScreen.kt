@@ -1,34 +1,34 @@
 package dev.hyperears.ui.about
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -36,70 +36,167 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import dev.hyperears.ui.components.HyperEarsPage
+import dev.hyperears.R
+import dev.hyperears.ui.components.InterfaceMotion
+import dev.hyperears.ui.components.MiuixListSearch
+import dev.hyperears.ui.theme.UiStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.TabRowDefaults
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Filter
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 
-internal fun filterSupportBrands(
-    query: String,
-    brands: List<SupportBrand> = supportBrands,
-): List<SupportBrand> {
-    val terms = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
-    if (terms.isEmpty()) return brands
-
-    return brands.mapNotNull { brand ->
-        val entries = brand.entries.filter { entry ->
-            val searchable = buildString {
-                append(brand.name)
-                append(' ')
-                append(entry.name)
-                append(' ')
-                append(entry.evidence.label)
-                append(' ')
-                append(entry.battery.label)
-                append(' ')
-                append(entry.noiseControl)
-            }
-            terms.all { term -> searchable.contains(term, ignoreCase = true) }
+@Composable
+internal fun CompatibilityScreen(style: UiStyle, onDevice: (String) -> Unit, back: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(CatalogFilter()) }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val state = rememberLazyListState()
+    val catalog by produceState<List<SupportBrand>?>(null) {
+        value = withContext(Dispatchers.IO) { supportBrands }
+    }
+    val searched by produceState<List<SupportBrand>?>(null, catalog, query) {
+        val all = catalog ?: return@produceState
+        value = withContext(Dispatchers.Default) { filterSupportBrands(query, all) }
+    }
+    val apply: (CatalogFilter) -> Unit = {
+        if (filter != it) {
+            filter = it
+            state.requestScrollToItem(0)
         }
-        brand.copy(entries = entries).takeIf { entries.isNotEmpty() }
+    }
+    val density = LocalDensity.current
+    val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val columns = if (width >= 680.dp && density.fontScale <= 1.15f) 2 else 1
+    val open: (String) -> Unit = { id ->
+        focus.clearFocus()
+        onDevice(id)
+    }
+    val rows = remember(searched, filter, columns) {
+        searched?.let { filter.applyTo(it) }?.map { BrandSection(it, it.entries.chunked(columns)) }
+    }
+    DirectoryPage(
+        stringResource(R.string.compatibility), style, back, state, loading = rows == null,
+        overlay = {
+            CatalogFilterSheet(
+                style, filtering, filter, catalog.orEmpty(), searched.orEmpty(),
+                dismiss = { filtering = false },
+                confirm = { apply(it); filtering = false },
+            )
+        },
+    ) { design ->
+        item(key = "search") {
+            DirectoryWidth {
+                val change: (String) -> Unit = {
+                    query = it
+                    state.requestScrollToItem(0)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (style == UiStyle.MIUIX) {
+                            MiuixListSearch(query, change, stringResource(R.string.search_brands_models_or_capabilities))
+                        } else {
+                            MaterialSearch(query, change, focus)
+                        }
+                    }
+                    val showFilters: () -> Unit = {
+                        focus.clearFocus()
+                        filtering = true
+                    }
+                    val tint = if (filter.isEmpty) design.ink else design.accent
+                    val label = stringResource(R.string.catalog_filters)
+                    if (style == UiStyle.MIUIX) {
+                        MiuixIconButton(onClick = showFilters, modifier = Modifier.size(48.dp)) {
+                            MiuixIcon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Filter),
+                                contentDescription = label, modifier = Modifier.size(24.dp), tint = tint,
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = showFilters) { Icon(Icons.Outlined.Tune, label, tint = tint) }
+                    }
+                }
+                design.CatalogTabs(DeviceFilter.entries.map { stringResource(it.title) }, filter.type.ordinal) {
+                    apply(filter.copy(type = DeviceFilter.entries[it]))
+                }
+                if (filter.hasOptions) design.ActiveFilters(filter, catalog.orEmpty(), apply)
+            }
+        }
+        val matches = rows ?: return@DirectoryPage
+        if (matches.isEmpty()) {
+            item(key = "empty") {
+                design.Panel(modifier = Modifier.animateItem()) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        design.Label(stringResource(R.string.no_matches_found), style = design.title, color = design.ink)
+                        design.Label(stringResource(R.string.catalog_search_hint), style = design.body, color = design.secondary)
+                        design.Label(
+                            stringResource(R.string.catalog_reset),
+                            Modifier.clickable {
+                                query = ""
+                                apply(CatalogFilter())
+                                focus.clearFocus()
+                            }.padding(vertical = 12.dp),
+                            style = design.body, color = design.accent,
+                        )
+                    }
+                }
+            }
+        }
+        modelRows(design, matches, columns, open)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CompatibilityScreen(onNavigateBack: () -> Unit) {
-    HyperEarsPage(title = "兼容性", onNavigateBack = onNavigateBack) { pagePadding, scrollBehavior ->
-        var query by rememberSaveable { mutableStateOf("") }
-        val filteredBrands = remember(query) { filterSupportBrands(query) }
-        val focusManager = LocalFocusManager.current
+private data class BrandSection(val brand: SupportBrand, val models: List<List<SupportEntry>>)
 
-        LazyColumn(
-            state = rememberLazyListState(),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(pagePadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(key = "search") {
-                CompatibilitySearchField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    focusManager = focusManager,
-                )
-            }
-            if (filteredBrands.isEmpty()) {
-                item(key = "empty") { CompatibilityEmptyResult() }
-            } else {
-                items(filteredBrands, key = SupportBrand::name) { brand ->
-                    CompatibilityBrandCard(brand)
+private fun LazyListScope.modelRows(
+    design: DirectoryStyle,
+    matches: List<BrandSection>,
+    columns: Int,
+    open: (String) -> Unit,
+) {
+    matches.forEach { (brand, models) ->
+        item(key = "brand:${brand.title}", contentType = "brand") {
+            design.Heading(brand.name)
+        }
+        itemsIndexed(models, key = { _, row -> row.first().id }, contentType = { _, _ -> "model" }) { index, row ->
+            design.Panel(
+                first = index == 0,
+                last = index == models.lastIndex,
+                modifier = Modifier.animateItem(
+                    fadeInSpec = InterfaceMotion.effects(design.style),
+                    placementSpec = null, fadeOutSpec = null,
+                ),
+            ) {
+                if (index > 0 && design.style == UiStyle.MATERIAL3) {
+                    Row {
+                        repeat(columns) { Box(Modifier.weight(1f)) { design.Rule(80.dp) } }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    row.forEach { entry ->
+                        Box(Modifier.weight(1f)) {
+                            design.Link(
+                                title = entry.name,
+                                subtitle = entry.summary(),
+                                external = false,
+                                leading = { design.HeadsetImage(entry, Modifier.size(50.dp)) },
+                            ) { open(entry.id) }
+                        }
+                    }
                 }
             }
         }
@@ -107,7 +204,44 @@ fun CompatibilityScreen(onNavigateBack: () -> Unit) {
 }
 
 @Composable
-private fun CompatibilitySearchField(
+private fun SupportEntry.summary(): String = listOfNotNull(
+    stringResource(typeLabel),
+    stringResource(summaryLabel),
+    if (connection == Connection.DIRECT) null else stringResource(connection.kind.title),
+).joinToString("  ·  ")
+
+@Composable
+internal fun DirectoryStyle.CatalogTabs(labels: List<String>, index: Int, select: (Int) -> Unit) {
+    if (style == UiStyle.MIUIX) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val type = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.Bold)
+        val sizes = remember(labels, measurer, type) {
+            labels.map { measurer.measure(it, style = type, softWrap = false).size }
+        }
+        val width = with(density) { sizes.maxOf { it.width }.toDp() + 16.dp }
+        val height = with(density) { sizes.maxOf { it.height }.toDp() + 22.dp }
+        TabRowWithContour(
+            tabs = labels,
+            selectedTabIndex = index,
+            onTabSelected = select,
+            modifier = Modifier.padding(top = 8.dp),
+            minWidth = width,
+            maxWidth = maxOf(width, TabRowDefaults.TabRowWithContourMaxWidth),
+            height = maxOf(height, TabRowDefaults.TabRowWithContourHeight),
+            itemSpacing = 4.dp,
+        )
+    } else {
+        SecondaryScrollableTabRow(selectedTabIndex = index, edgePadding = 0.dp) {
+            labels.forEachIndexed { position, label ->
+                Tab(selected = index == position, onClick = { select(position) }, text = { Text(label) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialSearch(
     query: String,
     onQueryChange: (String) -> Unit,
     focusManager: FocusManager,
@@ -116,14 +250,14 @@ private fun CompatibilitySearchField(
         value = query,
         onValueChange = onQueryChange,
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("搜索品牌、型号或能力") },
+        placeholder = { Text(stringResource(R.string.search_brands_models_or_capabilities)) },
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
         trailingIcon = if (query.isEmpty()) {
             null
         } else {
             {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Close, contentDescription = "清除搜索")
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.clear_search))
                 }
             }
         },
@@ -137,99 +271,4 @@ private fun CompatibilitySearchField(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
     )
-}
-
-@Composable
-private fun CompatibilityBrandCard(brand: SupportBrand) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column {
-            Text(
-                text = brand.name,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            brand.entries.forEachIndexed { index, entry ->
-                CompatibilitySupportRow(entry)
-                if (index != brand.entries.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompatibilitySupportRow(entry: SupportEntry) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Text(
-                text = entry.name,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            CompatibilityEvidenceBadge(entry.evidence)
-        }
-        Text(
-            text = "电量：${entry.battery.label} · 噪声：${entry.noiseControl}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun CompatibilityEvidenceBadge(evidence: EvidenceLevel) {
-    val colors = evidenceBadgeColors(evidence, isSystemInDarkTheme())
-    Text(
-        text = evidence.label,
-        modifier = Modifier
-            .background(colors.container, RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = colors.content,
-        fontWeight = FontWeight.Medium,
-    )
-}
-
-@Composable
-private fun CompatibilityEmptyResult() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text("未找到匹配项", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "尝试其他品牌、型号或能力关键词",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }

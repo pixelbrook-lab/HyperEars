@@ -35,6 +35,13 @@ internal fun isClassicAclEvent(intent: Intent): Boolean =
     intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_BREDR) ==
         BluetoothDevice.TRANSPORT_BREDR
 
+internal fun scanPolicyChanged(before: ModuleSettings, after: ModuleSettings): Boolean =
+    before.modulePaused != after.modulePaused ||
+        before.bleLidOpenPopup != after.bleLidOpenPopup ||
+        before.headsetConnectionPresentation != after.headsetConnectionPresentation ||
+        before.disabledAdapterIds != after.disabledAdapterIds ||
+        before.forcedAdapterIds != after.forcedAdapterIds
+
 /** Observes native scans, filtered interactive scans and BR/EDR connections in the Xiaomi host. */
 @SuppressLint("MissingPermission")
 internal class BleLidOpenDetector(
@@ -62,19 +69,25 @@ internal class BleLidOpenDetector(
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
+    private var activeCallback: ScanCallback? = null
+    private fun newCallback() = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult?) {
-            if (result != null) inspectScanResult(result, "active-ble")
+            if (activeCallback === this && result != null) inspectScanResult(result, "active-ble")
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>?) {
+            if (activeCallback !== this) return
             results?.forEach { inspectScanResult(it, "active-ble-batch") }
         }
 
         override fun onScanFailed(errorCode: Int) {
+            if (activeCallback !== this) return
+            activeCallback = null
             free4Wake.clear()
             activeScanMode = null
             activeScanner = null
+            handler.removeCallbacks(downgradeScanRunnable)
+            handler.removeCallbacks(refreshBalancedRunnable)
             ModuleLog.debug(TAG, "interactive scan failed code=$errorCode")
         }
     }
@@ -257,7 +270,9 @@ internal class BleLidOpenDetector(
                     ScanFilter.Builder().setServiceData(FAST_PAIR, byteArrayOf()).build(),
                     ScanFilter.Builder().setManufacturerData(OPPO_ID, byteArrayOf()).build(),
                 )
-                scanner.startScan(filters, scanSettings, scanCallback)
+                val callback = newCallback()
+                scanner.startScan(filters, scanSettings, callback)
+                activeCallback = callback
                 activeScanner = scanner
                 activeScanMode = desiredMode
                 observeFree4Candidates(candidates)
@@ -270,8 +285,7 @@ internal class BleLidOpenDetector(
                 }
                 ModuleLog.debug(TAG, "started scan mode=$desiredMode reason=$reason candidates=${candidates.size}")
             }.onFailure {
-                activeScanMode = null
-                activeScanner = null
+                stopScan("scan-error")
                 ModuleLog.warn(TAG, "unable to start interactive scan", it)
             }
         }
@@ -289,8 +303,9 @@ internal class BleLidOpenDetector(
         free4Wake.clear()
         handler.removeCallbacks(downgradeScanRunnable)
         handler.removeCallbacks(refreshBalancedRunnable)
-        if (activeScanMode == null) return
-        val scanner = activeScanner ?: context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
+        val scanCallback = activeCallback ?: return
+        activeCallback = null
+        val scanner = activeScanner
         activeScanMode = null
         activeScanner = null
         runCatching { scanner?.stopScan(scanCallback) }

@@ -1,5 +1,18 @@
 # Third-party notices and research sources
 
+HyperEars 原创部分按 [GPL-3.0-only](LICENSE) 分发。应用内的“关于 → 开源与许可”可离线阅读本文件、
+GPL、LGPL 和 Apache 许可全文。依赖的源代码与参考资料链接由用户点击后打开。
+
+## 应用依赖
+
+- [AndroidX、Compose 与 Material 3](https://github.com/androidx/androidx) · Apache-2.0
+- [Kotlin](https://github.com/JetBrains/kotlin)、[Coroutines](https://github.com/Kotlin/kotlinx.coroutines)
+  和 [Serialization](https://github.com/Kotlin/kotlinx.serialization) · Apache-2.0
+- [libxposed Service](https://github.com/libxposed/service) · Apache-2.0。编译期使用的
+  [libxposed API](https://github.com/libxposed/api) 由运行环境提供。
+- [Miuix](#miuix) 与 [DexKit](#dexkit) 的版本、用途和许可范围见下文。
+  当前依赖版本见[版本目录](gradle/libs.versions.toml)。
+
 ## SWARMOO MO3 PRO device research
 
 [Issue #97](https://github.com/silverpoetry/HyperEars/issues/97) 的 ZaneZhang111 提供模式与电量
@@ -8,13 +21,10 @@ HyperEars 根据其中的 UUID、帧格式、状态字段、MTU 与应答行为�
 附件测试程序代码，不分发抓包原件、厂商应用或资源。固件与验证边界见
 [协议说明](docs/swarmoo-mo3-protocol.md)。
 
-HyperEars 的原创代码整体按 GNU GPL-3.0-only 发布。以下项目为协议研究、行为对照或
-架构参考来源；HyperEars 不随 APK 分发它们的应用、反编译产物或品牌资源。
-
 ## OPPOPods
 
 - 1812z/OppoPods: <https://github.com/1812z/OppoPods>
-- Leaf-lsgtky/OppoPods: <https://github.com/Leaf-lsgtky/OppoPods>
+- Leaf-tk/OppoPods (formerly Leaf-lsgtky): <https://github.com/Leaf-tk/OppoPods>
 
 用于理解 OPPO 私有 RFCOMM 帧、电量、降噪和 HyperOS 系统集成路径。1812z 项目
 README 声明 GPL-3.0。HyperEars 不随 APK 分发该项目的代码、应用或资源；本项目许可证
@@ -126,6 +136,13 @@ SPP 握手、电量查询与三态噪声控制协议事实。Robin 参考固定�
 <https://github.com/Star-ZER0/Pods-Protocol-Reverse-Engineering/blob/2d97d85b2cde9ee1446e9e7f67c222ac9b9f2bb9/handmade/MOONDROP-Protocol.txt>。
 相关文档在引用处保留来源链接；HyperEars 根据互操作协议事实独立实现 WireCodec 与
 ProtocolSession，不复制上游程序、厂商资源或应用代码。上游文档采用 CC BY-SA 4.0。
+
+## QCY MeloBuds N20 调查
+
+本地 `QCY Audio` 1.2.3 APK 仅用于官方 App 的互操作取证；未从该 APK 复制代码、资源或重打包。
+[FCC RDR-BH25HT20AL](https://fccid.io/RDR-BH25HT20AL) 用于核对型号 `HT20` 与蓝牙认证。N20 的
+A002 双向协议来自官方 App 与本机耳机的互操作抓包，独立实现边界及复核范围见
+[`qcy-melobuds-n20-protocol.md`](docs/qcy-melobuds-n20-protocol.md)。
 
 ## MOONDROP 产品目录快照与客户端协议蒸馏
 
@@ -272,21 +289,15 @@ HyperEars 端到端实机验证复核。Channel 16、短模式帧和模式值的
 Core / Buds3 FE 的参考布局仍有 TODO，不把家族外推记为实测，不分发参考二进制或固件。
 不分发上游应用、界面、图片或三星品牌资源。
 
-## Android and LSPosed APIs
-
-- Android Open Source Project: <https://source.android.com/>
-- libxposed API: <https://github.com/libxposed/api>
-
 ## Miuix
 
 - compose-miuix-ui/miuix: <https://github.com/compose-miuix-ui/miuix>
-- Reviewed release: `v0.9.5-rc05` (`a5e9370f2d553ff5c5c2c559df088a4312b0eced`)
-- Version used by HyperEars: `0.9.5-rc05`
+- Reviewed release: `v0.9.5-rc06` (`5c732e1181e5d7d1d19b36fcd1c93fdc6cc5014e`)
+- Version used by HyperEars: `0.9.5-rc06`
 - Upstream license: Apache License 2.0
 
-用于提供 Miuix 应用界面、菜单栏背景捕获、模糊及 HyperOS 4 风格的 `GlassNavigationBar`。
-悬浮底栏直接使用上游组件，未复制其手势或材质实现。应用状态、导航、设置、耳机会话及
-MiLink 集成仍由 HyperEars 自身的共享层维护。
+应用使用 miuix-nav 管理子页面和返回动画。Miuix 风格的顶栏和悬浮底栏分别使用上游
+`GlassTopAppBar` 与 `GlassNavigationBar`，配合其背景采样、模糊和动效组件。
 
 ## KernelSU UI reference
 
@@ -294,21 +305,27 @@ MiLink 集成仍由 HyperEars 自身的共享层维护。
 - Upstream license: GNU GPL-3.0
 
 界面设置的独立页面、界面缩放与普通菜单栏模糊参考 KernelSU Manager。
+分页手势、列表回弹与弹层组织参考 [KernelSU Manager a142d896](https://github.com/tiann/KernelSU/tree/a142d89611cdc1accbb633da050fee30673f4a2b/manager/app/src/main/java/me/weishu/kernelsu/ui)，使用 Miuix 提供的组件和手势处理。
 早期从上述提交适配的悬浮底栏、动画和手势代码已移除，由 Miuix 原生组件替代。
 HyperEars 仅接入自身三个顶层页面，未引入 KernelSU 的 Root 管理业务、品牌资源或应用状态代码。
 
 ## DexKit
 
-The optional MiLink compatibility resolver uses DexKit to locate one verified semantic method
-fingerprint when stable symbols and the exact-version table are unavailable.
+HyperEars 使用 [DexKit 2.3.1](https://github.com/LuckyPray/DexKit/tree/2.3.1)
+定位 MiLink 与蓝牙扩展的方法。Copyright © LuckyPray。
+[上游许可说明](https://github.com/LuckyPray/DexKit/blob/2.3.1/README.md#license)按代码目录区分许可。
 
-- Project: <https://github.com/LuckyPray/DexKit>
-- License used by HyperEars: Apache License 2.0 (selected from the artifact's published
-  Apache-2.0/LGPL-3.0 license metadata)
-- Scope in HyperEars: one bounded, unique-result DEX query during initialization of an otherwise
-  unsupported MiLink build; it is not used by Bluetooth protocol sessions or card interactions.
+- [Core 源码](https://github.com/LuckyPray/DexKit/tree/2.3.1/Core) 适用
+  [GNU LGPL 3.0](https://github.com/LuckyPray/DexKit/blob/2.3.1/Core/LICENSE)。
+  APK 包含来自上游 AAR 的 `libdexkit.so`，详见[随包 LGPL 全文](system-module/src/main/assets/about/LGPL-3.0.txt)
+  和 [GNU GPL 3.0](LICENSE)。
+- 其余代码适用 [Apache License 2.0](https://github.com/LuckyPray/DexKit/blob/2.3.1/LICENSE)，
+  详见[随包 Apache 全文](system-module/src/main/assets/about/Apache-2.0.txt)。
 
-各依赖的二进制和许可证信息由 Gradle 依赖元数据及其上游项目提供。
+源代码对应提交 [57701b7](https://github.com/LuckyPray/DexKit/tree/57701b7fb0c1d2c20e71c0e8d93ffadac393f145)。
+如需使用修改后的库，可按上游构建说明生成 AAR，在
+[模块依赖](system-module/build.gradle.kts)中将 `implementation(libs.dexkit)` 换成本地 AAR，
+保留其所需依赖，使用自己的签名重新构建并安装。上游 LGPL 涵盖的库修改及为调试此类修改所需的逆向工程权利予以保留。
 
 ## Honor X5s Pro community contribution
 
@@ -354,13 +371,13 @@ App 2.16.1c-251216ai 的互操作抓包与模块实测，复用既有 ZZZ-ANGELS
 原生连接展示兼容依据 Xiaomi HyperOS 系统包中的 `BluetoothExtension.apk` 及其内置插件，
 仅记录原生登记存储、方法签名、行为标识和调用关系等互操作事实。HyperOS 3.0.304 / Android 16
 样本及 HyperOS 4 / Android 17 对照样本的版本、散列和验证边界见
-[原生展示设计](docs/native-headset-integration-design.md#25-hyperos-3-静态兼容核对)。
+[原生展示设计](docs/native-headset-research.md#25-hyperos-3-静态兼容核对)。
 HyperEars 独立实现解析与接入代码，不分发厂商 APK、反编译代码、图片或其他资源；
 系统组件及相关商标的权利归其各自权利人所有。
 
 Android 15 的追加研究样本为 Redmi K60 官方 OS3.0.5.0.VMNCNXM ROM 中的 BluetoothExtension
 15/35 及内置插件，仅记录缺失接口、存储键与通知调用签名等互操作事实；散列和结论边界见
-[Android 15 定位记录](docs/native-headset-integration-design.md#95-android-15-登记检查定位)。
+[Android 15 定位记录](docs/native-headset-research.md#95-android-15-登记检查定位)。
 旧小米后端根据该样本的控制器、原生连接提示工厂、服务接口和资源表独立接入。弹窗布局、
 电量图标及超级岛格式均在运行时复用已安装系统组件；模块不打包这些厂商资源或反编译实现。
 
